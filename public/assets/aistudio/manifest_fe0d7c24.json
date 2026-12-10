@@ -1,0 +1,121 @@
+{
+  "name": "meo-vs-cho-3d",
+  "displayName": "Mèo vs Chó 3D — Battle Royale Asset & Game Bundle",
+  "version": "2.0.0",
+  "generatedAt": "2026-12-10T07:27:29.903Z",
+  "entryPoint": "index.html",
+  "launcher": "PLAY.bat",
+  "server": "server.js",
+  "totalFiles": 15,
+  "totalAssetBytes": 2458794,
+  "files": [
+    {
+      "path": "assets\\js\\audio3d.js",
+      "bytes": 47926
+    },
+    {
+      "path": "assets\\js\\characters3d.js",
+      "bytes": 36582
+    },
+    {
+      "path": "assets\\js\\dogAI.js",
+      "bytes": 20651
+    },
+    {
+      "path": "assets\\js\\game3d.js",
+      "bytes": 130589
+    },
+    {
+      "path": "assets\\js\\gear3d.js",
+      "bytes": 20169
+    },
+    {
+      "path": "assets\\js\\world3d.js",
+      "bytes": 29760
+    },
+    {
+      "path": "assets\\vendor\\three\\LICENSE",
+      "bytes": 1081
+    },
+    {
+      "path": "assets\\vendor\\three\\three.core.js",
+      "bytes": 1474799
+    },
+    {
+      "path": "assets\\vendor\\three\\three.module.js",
+      "bytes": 658900
+    },
+    {
+      "path": "index.html",
+      "bytes": 13289
+    },
+    {
+      "path": "PLAY.bat",
+      "bytes": 171
+    },
+    {
+      "path": "README.md",
+      "bytes": 3895
+    },
+    {
+      "path": "server.js",
+      "bytes": 1005
+    },
+    {
+      "path": "style.css",
+      "bytes": 19977
+    }
+  ],
+  "assetCatalog": {
+    "catSkins": [
+      "classic",
+      "sakura",
+      "cyber",
+      "golden",
+      "tuxedo",
+      "frost"
+    ],
+    "dogSkins": [
+      "classic",
+      "shiba",
+      "husky",
+      "mecha",
+      "lava",
+      "royal"
+    ],
+    "weapons3D": [
+      "fishgun",
+      "shotgun",
+      "sword",
+      "bazooka"
+    ],
+    "equipmentGear3D": [
+      "weapon",
+      "armor",
+      "boots",
+      "helmet"
+    ],
+    "world3D": {
+      "size": "68x68",
+      "arenaHalf": 32.5,
+      "houses": 5,
+      "trees": 30,
+      "platforms": 8,
+      "jumpPads": 4,
+      "waterZones": 2,
+      "obstacles": 28,
+      "clouds": 9,
+      "stormRing": true
+    },
+    "audio3D": {
+      "engine": "Procedural Web Audio API (zero external audio files)",
+      "sfxMethods": 44,
+      "bgmLayers": 3,
+      "bgmTracks": [
+        "adventure",
+        "battle",
+        "finalZone"
+      ]
+    }
+  }
+}

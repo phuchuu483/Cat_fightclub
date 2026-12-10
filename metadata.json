@@ -1,0 +1,6 @@
+{
+  "name": "Trang HTML Trống",
+  "description": "Một trang HTML trống tối giản.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

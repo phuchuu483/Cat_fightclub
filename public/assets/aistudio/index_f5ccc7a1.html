@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mèo vs Chó 3D — Battle Royale</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="hud">
+      <div class="hud-group">
+        <span class="badge">🐟 Điểm: <strong id="score">0</strong></span>
+        <span class="badge">🏆 Kỷ lục: <strong id="highScore">0</strong></span>
+        <span class="badge mode-badge" id="modeBadge">🏆 Battle Royale 3D</span>
+        <span class="badge alive-badge" id="aliveBadge">👥 Còn sống: <strong id="aliveCount">8</strong>/8</span>
+        <span class="badge zone-badge" id="zoneBadge">🌀 Bo: <strong id="zoneTimer">15s</strong></span>
+        <span class="badge shield-badge hidden" id="shieldBadge">🛡️ Giáp: <strong id="shieldVal">0</strong></span>
+        <span class="badge ko-badge" id="koBadge">💥 Hạ chó: <strong id="koCount">0</strong></span>
+        <span class="badge ally-badge" id="allyBadge">🐱 Đồng đội: <strong id="allyCount">0</strong></span>
+        <span class="badge minion-badge" id="minionBadge">🐺 Bầy chó: <strong id="minionCount">0</strong></span>
+        <span class="badge combo-badge hidden" id="comboBadge">🔥 Combo x<strong id="comboCount">1</strong></span>
+      </div>
+      <div class="hud-group">
+        <span class="badge" id="lives" aria-label="Máu của mèo">❤️❤️❤️</span>
+        <label class="volume-wrap" title="Âm lượng"><span>🔉</span><input id="volumeSlider" type="range" min="0" max="100" value="80" aria-label="Âm lượng" /></label>
+        <button id="bgmBtn" class="icon-btn" title="Bật/Tắt nhạc nền" aria-label="Bật hoặc tắt nhạc nền">🎵</button>
+        <button id="muteBtn" class="icon-btn" title="Bật/Tắt âm thanh" aria-label="Bật hoặc tắt âm thanh">🔊</button>
+        <button id="pauseBtn" class="icon-btn" title="Tạm dừng (Esc / P)" aria-label="Tạm dừng">⏸️</button>
+      </div>
+    </header>
+
+    <main class="stage-wrap">
+      <div id="sceneContainer" aria-label="Màn hình game 3D"></div>
+
+      <!-- Top-left 2D minimap -->
+      <canvas id="minimapCanvas" class="minimap" width="120" height="120" aria-label="Bản đồ nhỏ"></canvas>
+
+      <!-- Storm damage vignette -->
+      <div id="stormOverlay" class="storm-overlay hidden"></div>
+
+      <!-- Floating damage/score numbers layer -->
+      <div id="damageLayer" class="damage-layer" aria-hidden="true"></div>
+
+      <!-- Battle Royale Kill Feed -->
+      <div id="killFeed" class="kill-feed" aria-live="polite"></div>
+
+      <!-- Cat Equipment Bar -->
+      <div id="gearBar" class="gear-bar" aria-label="Trang bị của mèo">
+        <div class="gear-slot" id="slotWeapon" title="Vũ khí (Nhặt hòm để trang bị)">⚔️</div>
+        <div class="gear-slot" id="slotArmor" title="Giáp Khiên (+60 Giáp)">🛡️</div>
+        <div class="gear-slot" id="slotBoots" title="Giày Thần Tốc (+28% Tốc)">👢</div>
+        <div class="gear-slot" id="slotHelmet" title="Mũ Chiến Binh (-25% ST nhận)">👑</div>
+      </div>
+
+      <!-- Dog HP bar in 3D Combat mode -->
+      <div id="dogHud" class="dog-hud">
+        <div class="dog-hud-label">
+          <span id="dogName">🐕 Chó Tinh Nghịch (Đợt 1)</span>
+          <span id="dogHpText">100 / 100</span>
+        </div>
+        <div class="hp-track">
+          <div id="dogHpFill" class="hp-fill"></div>
+        </div>
+        <div id="dogStateBadge" class="dog-state-badge state-chase">🎯 Đang chặn đường</div>
+      </div>
+
+      <!-- Floating combat message toast -->
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- Skill bar -->
+      <div id="skillBar" class="skill-bar">
+        <button id="fireBtn" class="skill-btn fire-btn" type="button" title="Bắn súng / Vung vũ khí (Phím G / Chuột trái)">
+          <span class="skill-icon" id="fireIcon">🔫</span>
+          <span class="skill-info">
+            <strong id="fireLabel">Bắn súng</strong>
+            <small>Phím G / Trái</small>
+          </span>
+          <span id="fireCd" class="skill-cd">Nhặt súng</span>
+        </button>
+        <button id="clawBtn" class="skill-btn" type="button" title="Cào móng (Phím F / J / Chuột trái)">
+          <span class="skill-icon">🐾</span>
+          <span class="skill-info">
+            <strong>Cào móng</strong>
+            <small>Phím F / J</small>
+          </span>
+          <span id="clawCd" class="skill-cd">Sẵn sàng</span>
+        </button>
+        <button id="yarnBtn" class="skill-btn" type="button" title="Ném cuộn len (Phím E / K / Chuột phải)">
+          <span class="skill-icon">🧶</span>
+          <span class="skill-info">
+            <strong>Ném cuộn len</strong>
+            <small>Phím E / K</small>
+          </span>
+          <span id="yarnCd" class="skill-cd">Sẵn sàng</span>
+        </button>
+        <button id="dashBtn" class="skill-btn" type="button" title="Lướt né (Phím Shift / L)">
+          <span class="skill-icon">⚡</span>
+          <span class="skill-info">
+            <strong>Lướt né</strong>
+            <small>Phím Shift / L</small>
+          </span>
+          <span id="dashCd" class="skill-cd">Sẵn sàng</span>
+        </button>
+        <button id="summonBtn" class="skill-btn summon-btn" type="button" title="Gọi mèo đồng đội (Phím C / I)">
+          <span class="skill-icon">🐱</span>
+          <span class="skill-info">
+            <strong>Gọi đồng đội</strong>
+            <small>Phím C / I</small>
+          </span>
+          <span id="summonCd" class="skill-cd">Sẵn sàng</span>
+        </button>
+        <button id="transformBtn" class="skill-btn transform-btn" type="button" title="Biến hình Siêu Cấp (Phím Q / U)">
+          <span class="skill-icon" id="transformIcon">🐯</span>
+          <span class="skill-info">
+            <strong id="transformLabel">Biến hình</strong>
+            <small>Phím Q / U</small>
+            <span class="transform-bar"><span id="transformFill" class="transform-fill"></span></span>
+          </span>
+          <span id="transformCd" class="skill-cd">0%</span>
+        </button>
+      </div>
+
+      <div id="startOverlay" class="overlay">
+        <div class="card">
+          <div class="cat-emoji">🐱⚔️🐕</div>
+          <h1>Mèo vs Chó 3D — Battle Royale</h1>
+          <p class="subtitle">Sinh tồn Battle Royale 3D: nhặt hòm trang bị, vượt vòng bo thu hẹp và hạ gục bầy chó để giành Top 1!</p>
+
+          <div class="mode-picker" role="group" aria-label="Chọn chế độ chơi">
+            <button type="button" class="mode-btn active" data-mode="royale">
+              <span class="mode-title">🏆 Battle Royale</span>
+              <span class="mode-desc">8 đấu sĩ • Vòng bo • Nhặt đồ</span>
+            </button>
+            <button type="button" class="mode-btn" data-mode="combat">
+              <span class="mode-title">⚔️ Đấu Đợt</span>
+              <span class="mode-desc">Chó rượt &amp; mèo phản công</span>
+            </button>
+            <button type="button" class="mode-btn" data-mode="classic">
+              <span class="mode-title">🐟 Bắt cá 3D</span>
+              <span class="mode-desc">Bắt cá &amp; né giọt nước</span>
+            </button>
+          </div>
+
+          <div class="cat-picker" role="group" aria-label="Chọn giống mèo">
+            <button type="button" class="cat-btn active" data-cat="orange">
+              <span class="cat-title">🟠 Mèo Cam</span>
+              <span class="cat-desc">Cân bằng</span>
+            </button>
+            <button type="button" class="cat-btn" data-cat="ninja">
+              <span class="cat-title">⚫ Mèo Ninja</span>
+              <span class="cat-desc">Chạy &amp; cào nhanh</span>
+            </button>
+            <button type="button" class="cat-btn" data-cat="mage">
+              <span class="cat-title">⚪ Mèo Pháp Sư</span>
+              <span class="cat-desc">Len mạnh &amp; nhanh</span>
+            </button>
+          </div>
+
+          <div class="skin-section">
+            <div class="skin-row" id="catSkinPicker" role="group" aria-label="Chọn Skin Mèo">
+              <span class="skin-row-label">Skin Mèo:</span>
+              <div class="skin-btns">
+                <button type="button" class="skin-btn active" data-cat-skin="classic">🟠 Cổ điển</button>
+                <button type="button" class="skin-btn" data-cat-skin="sakura">🌸 Anh Đào</button>
+                <button type="button" class="skin-btn" data-cat-skin="cyber">🤖 Cyber</button>
+                <button type="button" class="skin-btn" data-cat-skin="golden">✨ Hoàng Kim</button>
+                <button type="button" class="skin-btn" data-cat-skin="tuxedo">🎩 Tuxedo</button>
+                <button type="button" class="skin-btn" data-cat-skin="frost">❄️ Băng Giá</button>
+              </div>
+            </div>
+            <div class="skin-row" id="dogSkinPicker" role="group" aria-label="Chọn Skin Chó">
+              <span class="skin-row-label">Skin Chó:</span>
+              <div class="skin-btns">
+                <button type="button" class="skin-btn active" data-dog-skin="random">🎲 Đa dạng</button>
+                <button type="button" class="skin-btn" data-dog-skin="shiba">🦊 Shiba</button>
+                <button type="button" class="skin-btn" data-dog-skin="husky">🐺 Husky</button>
+                <button type="button" class="skin-btn" data-dog-skin="mecha">🤖 Mecha</button>
+                <button type="button" class="skin-btn" data-dog-skin="lava">🔥 Dung Nham</button>
+                <button type="button" class="skin-btn" data-dog-skin="royal">🎩 Quý Tộc</button>
+                <button type="button" class="skin-btn" data-dog-skin="classic">🐕 Nâu</button>
+              </div>
+            </div>
+          </div>
+
+          <ul class="rules">
+            <li><strong>🏆 Battle Royale 3D</strong>: Vòng bo thu hẹp, hòm trang bị tự rơi (Mèo &amp; Chó đều nhặt được!) — sống sót <strong>Top 1</strong>!</li>
+            <li><strong>🔫 Vũ khí 3D</strong>: Súng Cá, 💥 Shotgun, ⚔️ Kiếm Ánh Sáng, 🚀 Bazooka — bấm <strong>G / Chuột trái</strong> bắn (nấp sau đá né đạn!)</li>
+            <li><strong>WASD / ←↑↓→</strong>: Di chuyển • <strong>Space</strong>: Nhảy kép • <strong>F/J</strong>: 🐾 Cào • <strong>E/K</strong>: 🧶 Len • <strong>Shift/L</strong>: ⚡ Lướt</li>
+            <li><strong>C/I</strong>: 🐱 Gọi đồng đội • <strong>Q/U</strong>: 🐯 Biến hình • <strong>🐺 Chó AI</strong> biết cầm súng, nhặt đồ &amp; gọi bầy!</li>
+          </ul>
+          <button id="startBtn" class="primary-btn">Bắt đầu chơi 3D</button>
+        </div>
+      </div>
+
+      <div id="pauseOverlay" class="overlay hidden">
+        <div class="card pause-card">
+          <div class="cat-emoji">⏸️</div>
+          <h2>Tạm dừng</h2>
+          <p class="subtitle">Mèo nghỉ lấy hơi một chút nhé!</p>
+          <div class="pause-actions">
+            <button id="resumeBtn" class="primary-btn">Tiếp tục chơi</button>
+            <button id="qualityBtn" class="secondary-btn">✨ Đồ họa: Cao</button>
+            <button id="pauseRestartBtn" class="secondary-btn">Chơi lại</button>
+            <button id="pauseMenuBtn" class="secondary-btn">Về màn hình chính</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="gameOverOverlay" class="overlay hidden">
+        <div class="card">
+          <div class="cat-emoji" id="gameOverEmoji">😿</div>
+          <h2 id="gameOverTitle">Mèo hết sức rồi!</h2>
+          <p class="final-score">Điểm của bạn: <strong id="finalScore">0</strong></p>
+          <p class="best-score">Kỷ lục cao nhất: <strong id="finalHighScore">0</strong> &nbsp;|&nbsp; Hạ chó: <strong id="finalKo">0</strong></p>
+          <div class="gameover-actions">
+            <button id="restartBtn" class="primary-btn">Chơi lại</button>
+            <button id="switchModeBtn" class="secondary-btn">Đổi chế độ</button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <footer class="controls-bar">
+      <div class="touch-controls">
+        <button id="upBtn" class="ctrl-btn" aria-label="Lên">▲</button>
+        <button id="leftBtn" class="ctrl-btn" aria-label="Trái">◀</button>
+        <button id="downBtn" class="ctrl-btn" aria-label="Xuống">▼</button>
+        <button id="rightBtn" class="ctrl-btn" aria-label="Phải">▶</button>
+        <button id="jumpBtn" class="ctrl-btn jump" aria-label="Nhảy">Nhảy</button>
+      </div>
+      <p class="hint">WASD / ←↑↓→ di chuyển • Space nhảy kép • G/Trái bắn súng • F/J cào • E/K len • Shift/L lướt • C/I gọi đồng đội • Q/U biến hình • R chơi lại</p>
+    </footer>
+  </div>
+
+  <script type="module" src="./assets/js/game3d.js"></script>
+</body>
+</html>
