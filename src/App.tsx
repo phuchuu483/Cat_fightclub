@@ -9,7 +9,26 @@ import { GameMenus } from './components/GameMenus';
 import { gameAudio } from './three/audio3d';
 import { MeoVsChoGameEngine } from './three/gameEngine';
 import type { TimeOfDayId } from './types/character';
-import type { GameConfig, HudSnapshot } from './types/game';
+import type { GameConfig, GraphicsQualityId, HudSnapshot } from './types/game';
+
+const QUALITY_STORAGE_KEY = 'cat_fightclub_graphics_quality';
+
+function loadSavedGraphicsQuality(): GraphicsQualityId {
+  if (typeof window === 'undefined') return 'high';
+  try {
+    const saved = window.localStorage.getItem(QUALITY_STORAGE_KEY);
+    if (saved === 'low' || saved === 'medium' || saved === 'high' || saved === 'cinematic') {
+      return saved;
+    }
+  } catch {
+    // Ignore localStorage access errors
+  }
+  return 'high';
+}
+
+type EngineWithQuality = MeoVsChoGameEngine & {
+  setGraphicsQuality?: (quality: GraphicsQualityId) => void;
+};
 
 const INITIAL_CONFIG: GameConfig = {
   mode: 'royale',
@@ -18,6 +37,7 @@ const INITIAL_CONFIG: GameConfig = {
   dogSkin: 'random',
   timeOfDay: 'day',
   cameraView: 'third',
+  graphicsQuality: loadSavedGraphicsQuality(),
 };
 
 const INITIAL_HUD: HudSnapshot = {
@@ -105,6 +125,16 @@ export default function App() {
     engineRef.current?.applyConfig(next);
   };
 
+  const handleGraphicsQualityChange = (quality: GraphicsQualityId) => {
+    try {
+      window.localStorage.setItem(QUALITY_STORAGE_KEY, quality);
+    } catch {
+      // Ignore localStorage access errors
+    }
+    setConfig((prev) => ({ ...prev, graphicsQuality: quality }));
+    (engineRef.current as EngineWithQuality | null)?.setGraphicsQuality?.(quality);
+  };
+
   const handleCycleTime = () => {
     const idx = TIME_ORDER.indexOf(config.timeOfDay);
     const nextTime = TIME_ORDER[(idx + 1) % TIME_ORDER.length];
@@ -168,9 +198,19 @@ export default function App() {
         config={config}
         hud={hud}
         onConfigChange={handleConfigChange}
-        onStart={() => engineRef.current?.startGame(config)}
-        onResume={() => engineRef.current?.togglePause()}
-        onRestart={() => engineRef.current?.startGame(config)}
+        onGraphicsQualityChange={handleGraphicsQualityChange}
+        onStart={() => {
+          engineRef.current?.startGame(config);
+          engineRef.current?.requestPointerLock();
+        }}
+        onResume={() => {
+          engineRef.current?.togglePause();
+          engineRef.current?.requestPointerLock();
+        }}
+        onRestart={() => {
+          engineRef.current?.startGame(config);
+          engineRef.current?.requestPointerLock();
+        }}
         onReturnMenu={() => engineRef.current?.returnToMenu()}
       />
 

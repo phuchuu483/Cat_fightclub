@@ -6,7 +6,11 @@ import type {
   DogSkinId,
   GearLoadout,
 } from '../types/character';
-import type { ProceduralTexturePack } from './textures';
+import {
+  createCharacterTexturePack,
+  type CharacterTexturePack,
+  type ProceduralTexturePack,
+} from './textures';
 import {
   createArmorGroup,
   createHelmetGroup,
@@ -15,6 +19,34 @@ import {
   syncGearVisuals,
   type GearSlots,
 } from './gear3d';
+
+let sharedCharTex: CharacterTexturePack | null = null;
+function getCharTex(): CharacterTexturePack {
+  if (!sharedCharTex) {
+    sharedCharTex = createCharacterTexturePack(4);
+  }
+  return sharedCharTex;
+}
+
+function createPawEmblem(goldMat: THREE.Material, scale = 1): THREE.Group {
+  const paw = new THREE.Group();
+  const pad = new THREE.Mesh(new THREE.SphereGeometry(0.022 * scale, 10, 8), goldMat);
+  pad.scale.set(1.15, 0.9, 0.5);
+  pad.position.set(0, -0.008 * scale, 0);
+  paw.add(pad);
+  const toes: [number, number][] = [
+    [-0.022, 0.018],
+    [0, 0.026],
+    [0.022, 0.018],
+  ];
+  for (const [tx, ty] of toes) {
+    const toe = new THREE.Mesh(new THREE.SphereGeometry(0.011 * scale, 8, 6), goldMat);
+    toe.scale.set(1, 1, 0.55);
+    toe.position.set(tx * scale, ty * scale, 0);
+    paw.add(toe);
+  }
+  return paw;
+}
 
 export interface CharacterRig {
   kind: 'cat' | 'dog';
@@ -62,35 +94,57 @@ function createExpressiveEye(irisMat: THREE.MeshPhysicalMaterial): THREE.Group {
 
   const scleraMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
-    roughness: 0.14,
+    roughness: 0.12,
     metalness: 0.0,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 1.1,
   });
-  const pupilMat = new THREE.MeshBasicMaterial({ color: 0x0b0f19 });
+  const corneaMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    roughness: 0.04,
+    metalness: 0.0,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    transparent: true,
+    opacity: 0.18,
+    depthWrite: false,
+    envMapIntensity: 1.4,
+  });
+  const lashMat = new THREE.MeshStandardMaterial({ color: 0x161214, roughness: 0.5 });
   const catchlightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
-  const globe = new THREE.Mesh(new THREE.SphereGeometry(0.095, 16, 14), scleraMat);
-  globe.scale.set(0.95, 1.08, 0.72);
+  const globe = new THREE.Mesh(new THREE.SphereGeometry(0.112, 18, 16), scleraMat);
+  globe.scale.set(0.96, 1.08, 0.72);
   eye.add(globe);
 
-  const iris = new THREE.Mesh(new THREE.SphereGeometry(0.072, 16, 14), irisMat);
-  iris.scale.set(0.95, 1.05, 0.55);
-  iris.position.set(0, 0, 0.042);
+  // Textured radial iris disc (amberIris / iceIris)
+  const iris = new THREE.Mesh(new THREE.CircleGeometry(0.088, 28), irisMat);
+  iris.position.set(0, 0, 0.082);
   eye.add(iris);
 
-  const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.042, 12, 12), pupilMat);
-  pupil.scale.set(0.82, 1.12, 0.45);
-  pupil.position.set(0, 0, 0.068);
-  eye.add(pupil);
+  // Glossy clearcoat corneal dome for Pixar-like sparkle
+  const cornea = new THREE.Mesh(new THREE.SphereGeometry(0.098, 16, 14), corneaMat);
+  cornea.scale.set(0.96, 1.04, 0.56);
+  cornea.position.set(0, 0, 0.046);
+  eye.add(cornea);
 
-  // Specular anime/toy catchlight dots
-  const glintBig = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 8), catchlightMat);
-  glintBig.position.set(0.025, 0.028, 0.082);
+  // Curved dark upper eyelash rim
+  const lash = new THREE.Mesh(
+    new THREE.TorusGeometry(0.104, 0.015, 8, 22, Math.PI * 0.74),
+    lashMat,
+  );
+  lash.rotation.z = Math.PI * 0.13;
+  lash.position.set(0, 0.014, 0.056);
+  eye.add(lash);
+
+  // Dual white specular catchlights
+  const glintBig = new THREE.Mesh(new THREE.SphereGeometry(0.021, 8, 8), catchlightMat);
+  glintBig.position.set(0.032, 0.034, 0.096);
   eye.add(glintBig);
 
-  const glintSmall = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 6), catchlightMat);
-  glintSmall.position.set(-0.02, -0.022, 0.082);
+  const glintSmall = new THREE.Mesh(new THREE.SphereGeometry(0.01, 6, 6), catchlightMat);
+  glintSmall.position.set(-0.026, -0.024, 0.094);
   eye.add(glintSmall);
 
   return eye;
@@ -105,14 +159,27 @@ function createLimb(
 ): THREE.Group {
   const limb = new THREE.Group();
 
-  const upper = new THREE.Mesh(new THREE.CapsuleGeometry(radius, length * 0.52, 8, 12), coatMat);
+  const upper = new THREE.Mesh(new THREE.CapsuleGeometry(radius, length * 0.52, 8, 14), coatMat);
   upper.position.y = -length * 0.36;
   limb.add(upper);
 
-  const paw = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.18, 14, 10), pawMat);
-  paw.scale.set(1.02, 0.74, 1.25);
-  paw.position.set(0, -length * 0.78, 0.035);
+  const paw = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.15, 14, 12), pawMat);
+  paw.scale.set(1.06, 0.72, 1.16);
+  paw.position.set(0, -length * 0.78, 0.025);
   limb.add(paw);
+
+  // 3 sculpted rounded cream toes at the front of each paw
+  const toeOffsets: [number, number][] = [
+    [-radius * 0.55, radius * 0.76],
+    [0, radius * 0.92],
+    [radius * 0.55, radius * 0.76],
+  ];
+  for (const [tx, tz] of toeOffsets) {
+    const toe = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.42, 10, 8), pawMat);
+    toe.scale.set(0.95, 0.78, 1.12);
+    toe.position.set(tx, -length * 0.81, tz);
+    limb.add(toe);
+  }
 
   if (withClaws) {
     const clawMat = new THREE.MeshStandardMaterial({
@@ -120,10 +187,10 @@ function createLimb(
       roughness: 0.22,
       metalness: 0.15,
     });
-    for (const dx of [-0.042, 0, 0.042]) {
-      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.06, 6), clawMat);
+    for (const dx of [-0.046, 0, 0.046]) {
+      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.055, 6), clawMat);
       claw.rotation.x = Math.PI * 0.55;
-      claw.position.set(dx, -length * 0.81, 0.14);
+      claw.position.set(dx, -length * 0.81, 0.155);
       limb.add(claw);
     }
   }
@@ -133,15 +200,26 @@ function createLimb(
 
 function createAuraRing(colorHex: number): THREE.Mesh {
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.68, 0.98, 36),
+    new THREE.RingGeometry(0.68, 1.02, 36),
     new THREE.MeshBasicMaterial({
       color: colorHex,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.82,
       depthWrite: false,
     }),
   );
+  // Subtle inner glowing torus accent attached to the aura ring
+  const innerRim = new THREE.Mesh(
+    new THREE.TorusGeometry(0.76, 0.026, 8, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    }),
+  );
+  ring.add(innerRim);
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.03;
   ring.visible = false;
@@ -165,48 +243,74 @@ function createDashRing(colorHex: number): THREE.Mesh {
 
 export function buildCatCharacter(textures: ProceduralTexturePack): CharacterRig {
   const root = new THREE.Group();
+  const charTex = getCharTex();
 
-  const coatMat = new THREE.MeshStandardMaterial({
+  const coatMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     map: textures.catTabby,
-    roughness: 0.76,
+    bumpMap: charTex.furBump,
+    bumpScale: 0.018,
+    roughness: 0.72,
     metalness: 0.04,
+    sheen: 0.65,
+    sheenRoughness: 0.55,
+    sheenColor: new THREE.Color(0xfff1d6),
+    envMapIntensity: 0.95,
   });
-  const bellyMat = new THREE.MeshStandardMaterial({
+  const bellyMat = new THREE.MeshPhysicalMaterial({
     color: 0xfef3dc,
-    roughness: 0.84,
+    bumpMap: charTex.furBump,
+    bumpScale: 0.014,
+    roughness: 0.76,
     metalness: 0.02,
+    sheen: 0.6,
+    sheenRoughness: 0.58,
+    sheenColor: new THREE.Color(0xffffff),
+    envMapIntensity: 0.85,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: 0x9c3e0b,
-    roughness: 0.65,
+    roughness: 0.58,
     metalness: 0.08,
+    envMapIntensity: 0.95,
   });
   const irisMat = new THREE.MeshPhysicalMaterial({
-    color: 0x22c55e,
-    emissive: 0x15803d,
-    emissiveIntensity: 0.25,
-    roughness: 0.1,
+    color: 0xffffff,
+    map: charTex.amberIris,
+    emissive: 0x92400e,
+    emissiveIntensity: 0.18,
+    roughness: 0.08,
     clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 1.25,
   });
-  const noseMat = new THREE.MeshStandardMaterial({
+  const noseMat = new THREE.MeshPhysicalMaterial({
     color: 0xf472b6,
-    roughness: 0.35,
+    roughness: 0.12,
     metalness: 0.05,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 1.2,
   });
-  const collarMat = new THREE.MeshStandardMaterial({
-    color: 0xdc2626,
-    roughness: 0.42,
-    metalness: 0.22,
+  const collarMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1d4ed8,
+    roughness: 0.68,
+    metalness: 0.05,
+    sheen: 0.55,
+    sheenRoughness: 0.5,
+    sheenColor: new THREE.Color(0x93c5fd),
+    envMapIntensity: 0.95,
   });
   const innerEarMat = new THREE.MeshStandardMaterial({
     color: 0xf9a8d4,
-    roughness: 0.75,
+    roughness: 0.68,
+    envMapIntensity: 0.85,
   });
   const goldMat = new THREE.MeshStandardMaterial({
     color: 0xfbbf24,
-    metalness: 0.9,
-    roughness: 0.2,
+    metalness: 0.92,
+    roughness: 0.18,
+    envMapIntensity: 1.35,
   });
 
   // Main body pivot grounded at y = 0
@@ -217,26 +321,73 @@ export function buildCatCharacter(textures: ProceduralTexturePack): CharacterRig
   const torsoGroup = new THREE.Group();
   bodyPivot.add(torsoGroup);
 
-  // Sculpted feline torso (rounded chest + tapered waist)
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.34, 12, 18), coatMat);
-  torso.scale.set(0.98, 1.05, 0.94);
+  // Soft pear-shaped plush feline torso (rounded chest + plump lower belly)
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.34, 14, 20), coatMat);
+  torso.scale.set(0.98, 1.05, 0.96);
   torsoGroup.add(torso);
 
-  // Plush cream chest ruff & belly
-  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.27, 16, 14), bellyMat);
-  belly.scale.set(0.84, 1.14, 0.65);
-  belly.position.set(0, -0.02, 0.16);
+  const lowerPear = new THREE.Mesh(new THREE.SphereGeometry(0.34, 18, 14), coatMat);
+  lowerPear.scale.set(1.04, 0.88, 1.0);
+  lowerPear.position.set(0, -0.11, 0);
+  torsoGroup.add(lowerPear);
+
+  // Large plush cream belly oval
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.29, 18, 16), bellyMat);
+  belly.scale.set(0.88, 1.12, 0.68);
+  belly.position.set(0, -0.04, 0.16);
   torsoGroup.add(belly);
 
-  // Tactical collar + bell medallion
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.245, 0.036, 10, 24), collarMat);
-  collar.rotation.x = Math.PI / 2;
-  collar.position.set(0, 0.3, 0.02);
-  torsoGroup.add(collar);
+  // Royal-blue draped adventurer scarf with subtle gold trim + sculpted golden paw-print clasp medallion
+  const scarfWrap = new THREE.Mesh(new THREE.TorusGeometry(0.265, 0.068, 12, 28), collarMat);
+  scarfWrap.rotation.x = Math.PI / 2;
+  scarfWrap.position.set(0, 0.285, 0.02);
+  torsoGroup.add(scarfWrap);
 
-  const bell = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 12), goldMat);
-  bell.position.set(0, 0.24, 0.27);
-  torsoGroup.add(bell);
+  const scarfTrim = new THREE.Mesh(new THREE.TorusGeometry(0.275, 0.014, 8, 28), goldMat);
+  scarfTrim.rotation.x = Math.PI / 2;
+  scarfTrim.position.set(0, 0.24, 0.03);
+  torsoGroup.add(scarfTrim);
+
+  const scarfDrape = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.06), collarMat);
+  scarfDrape.position.set(0.11, 0.15, 0.26);
+  scarfDrape.rotation.z = -0.22;
+  scarfDrape.rotation.x = -0.14;
+  torsoGroup.add(scarfDrape);
+
+  const claspDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.064, 0.024, 18), goldMat);
+  claspDisc.rotation.x = Math.PI / 2;
+  claspDisc.position.set(0, 0.25, 0.325);
+  torsoGroup.add(claspDisc);
+  const claspPaw = createPawEmblem(accentMat, 1.05);
+  claspPaw.position.set(0, 0.25, 0.342);
+  torsoGroup.add(claspPaw);
+
+  // Brown leather adventurer satchel (with leatherBump) on crossbody strap + raised 3D golden paw emblem
+  const leatherMat = new THREE.MeshStandardMaterial({
+    color: 0x7c3f1d,
+    bumpMap: charTex.leatherBump,
+    bumpScale: 0.016,
+    roughness: 0.56,
+    metalness: 0.12,
+    envMapIntensity: 1.0,
+  });
+  const strap = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.024, 8, 26), leatherMat);
+  strap.rotation.set(0.35, 0.55, 0.65);
+  strap.position.set(0, 0.01, 0.01);
+  torsoGroup.add(strap);
+
+  const satchel = new THREE.Group();
+  satchel.position.set(-0.31, -0.13, 0.11);
+  satchel.rotation.y = -0.45;
+  const pouchBody = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.15, 0.1), leatherMat);
+  satchel.add(pouchBody);
+  const pouchFlap = new THREE.Mesh(new THREE.BoxGeometry(0.168, 0.08, 0.108), leatherMat);
+  pouchFlap.position.set(0, 0.045, 0.006);
+  satchel.add(pouchFlap);
+  const satchelPaw = createPawEmblem(goldMat, 1.15);
+  satchelPaw.position.set(0, 0.035, 0.066);
+  satchel.add(satchelPaw);
+  torsoGroup.add(satchel);
 
   // Super Tiger Energy Spines (shown when transformed)
   const superSpines = new THREE.Group();
@@ -255,86 +406,150 @@ export function buildCatCharacter(textures: ProceduralTexturePack): CharacterRig
   superSpines.visible = false;
   torsoGroup.add(superSpines);
 
-  // Sculpted Cat Head
+  // Sculpted Cat Head (Pixar-chibi proportions)
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.56, 0.06);
+  headGroup.position.set(0, 0.58, 0.06);
   torsoGroup.add(headGroup);
 
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.4, 24, 20), coatMat);
-  cranium.scale.set(1.06, 0.94, 0.96);
+  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.42, 26, 22), coatMat);
+  cranium.scale.set(1.07, 0.95, 0.97);
   headGroup.add(cranium);
 
-  // Fluffy cheek tufts on left & right
-  for (const side of [-1, 1]) {
-    const cheek = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.2, 8), bellyMat);
-    cheek.position.set(side * 0.37, -0.08, 0.08);
-    cheek.rotation.z = -side * Math.PI * 0.48;
-    headGroup.add(cheek);
+  // 3-spike forehead hair tuft
+  for (let i = -1; i <= 1; i++) {
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.055 - Math.abs(i) * 0.01, 0.16 - Math.abs(i) * 0.03, 7), coatMat);
+    spike.position.set(i * 0.065, 0.37, 0.21 - Math.abs(i) * 0.02);
+    spike.rotation.x = 0.42;
+    spike.rotation.z = -i * 0.28;
+    headGroup.add(spike);
   }
 
-  // Puffy whisker-pad muzzle cheeks
+  // Forehead tabby stripe arcs + 2 soft cream eyebrow dots
+  for (let i = -1; i <= 1; i++) {
+    const stripe = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.07, 4, 8), accentMat);
+    stripe.position.set(i * 0.065, 0.24, 0.35 - Math.abs(i) * 0.02);
+    stripe.rotation.x = -0.35;
+    stripe.rotation.z = i * 0.14;
+    headGroup.add(stripe);
+  }
   for (const side of [-1, 1]) {
-    const pad = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 12), bellyMat);
-    pad.scale.set(1.05, 0.85, 0.85);
-    pad.position.set(side * 0.088, -0.1, 0.33);
+    const browDot = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), bellyMat);
+    browDot.scale.set(1.25, 0.8, 0.6);
+    browDot.position.set(side * 0.145, 0.19, 0.355);
+    browDot.rotation.z = -side * 0.18;
+    headGroup.add(browDot);
+  }
+
+  // 3 sculpted layered cheek fur tufts + soft warm rose cheek blush on each side
+  const blushMat = new THREE.MeshStandardMaterial({
+    color: 0xfda4af,
+    roughness: 0.72,
+    transparent: true,
+    opacity: 0.62,
+  });
+  for (const side of [-1, 1]) {
+    const cheekOffsets: [number, number, number][] = [
+      [0.39, -0.02, 0.42],
+      [0.40, -0.10, 0.52],
+      [0.36, -0.18, 0.64],
+    ];
+    for (const [cx, cy, rz] of cheekOffsets) {
+      const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.072, 0.18, 8), coatMat);
+      tuft.position.set(side * cx, cy, 0.08);
+      tuft.rotation.z = -side * Math.PI * rz;
+      headGroup.add(tuft);
+    }
+
+    const blush = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), blushMat);
+    blush.scale.set(1.2, 0.65, 0.35);
+    blush.position.set(side * 0.255, -0.065, 0.33);
+    blush.rotation.y = side * 0.38;
+    headGroup.add(blush);
+  }
+
+  // Adorable muzzle: 2 plump cream whisker-pad spheres + smiling open mouth with peeking pink tongue
+  for (const side of [-1, 1]) {
+    const pad = new THREE.Mesh(new THREE.SphereGeometry(0.118, 14, 12), bellyMat);
+    pad.scale.set(1.06, 0.84, 0.86);
+    pad.position.set(side * 0.09, -0.1, 0.345);
     headGroup.add(pad);
   }
-  const chin = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 10), bellyMat);
-  chin.position.set(0, -0.17, 0.31);
+  const chin = new THREE.Mesh(new THREE.SphereGeometry(0.082, 12, 10), bellyMat);
+  chin.position.set(0, -0.18, 0.325);
   headGroup.add(chin);
 
-  // Sculpted triangular cat nose
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.055, 3), noseMat);
+  const mouthCavity = new THREE.Mesh(
+    new THREE.SphereGeometry(0.055, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0x3f0e1c }),
+  );
+  mouthCavity.scale.set(1.15, 0.8, 0.5);
+  mouthCavity.position.set(0, -0.155, 0.375);
+  headGroup.add(mouthCavity);
+
+  const tongue = new THREE.Mesh(
+    new THREE.SphereGeometry(0.036, 10, 8),
+    new THREE.MeshPhysicalMaterial({ color: 0xfb7185, roughness: 0.22, clearcoat: 0.8 }),
+  );
+  tongue.scale.set(1.1, 0.55, 0.9);
+  tongue.position.set(0, -0.168, 0.395);
+  headGroup.add(tongue);
+
+  // Glossy sculpted triangular pink cat nose
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.054, 0.058, 3), noseMat);
   nose.rotation.x = Math.PI * 0.52;
   nose.rotation.z = Math.PI;
-  nose.position.set(0, -0.045, 0.405);
+  nose.position.set(0, -0.045, 0.42);
   headGroup.add(nose);
 
-  // Delicate whiskers (3 per side)
-  const whiskerMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
+  // 6 fine curving whiskers (3 per side)
+  const whiskerMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
   for (const side of [-1, 1]) {
     for (let i = -1; i <= 1; i++) {
-      const whisker = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.004, 0.26, 5), whiskerMat);
-      whisker.position.set(side * 0.24, -0.08 + i * 0.032, 0.31);
-      whisker.rotation.z = Math.PI / 2 + side * (i * 0.14);
-      whisker.rotation.y = -side * 0.22;
+      const wCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.13, -0.085 + i * 0.025, 0.36),
+        new THREE.Vector3(side * 0.25, -0.08 + i * 0.038, 0.34),
+        new THREE.Vector3(side * 0.36, -0.095 + i * 0.055, 0.29),
+      ]);
+      const whisker = new THREE.Mesh(new THREE.TubeGeometry(wCurve, 8, 0.0045, 5, false), whiskerMat);
       headGroup.add(whisker);
     }
   }
 
-  // Expressive glossy eyes & determined eyebrows
-  const browMat = accentMat;
+  // Big glossy expressive amber eyes
   for (const side of [-1, 1]) {
     const eye = createExpressiveEye(irisMat);
-    eye.position.set(side * 0.165, 0.035, 0.325);
+    eye.position.set(side * 0.168, 0.04, 0.335);
     eye.rotation.y = side * 0.18;
     headGroup.add(eye);
-
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.032, 0.035), browMat);
-    brow.position.set(side * 0.165, 0.155, 0.36);
-    brow.rotation.z = -side * 0.22;
-    brow.rotation.y = side * 0.15;
-    headGroup.add(brow);
   }
 
-  // Sculpted Cat Ears (pointed with inner shell)
+  // Sculpted Cat Ears (pointed with curved pink inner shell + white inner ear-fluff tufts)
   const makeCatEar = (side: number) => {
     const ear = new THREE.Group();
-    ear.position.set(side * 0.25, 0.32, 0.02);
-    ear.rotation.z = -side * 0.24;
+    ear.position.set(side * 0.255, 0.33, 0.02);
+    ear.rotation.z = -side * 0.25;
     ear.rotation.x = 0.08;
 
-    const outer = new THREE.Mesh(new THREE.ConeGeometry(0.155, 0.32, 4), coatMat);
-    outer.rotation.y = Math.PI / 4;
+    const outer = new THREE.Mesh(new THREE.ConeGeometry(0.165, 0.35, 5), coatMat);
+    outer.rotation.y = Math.PI / 5;
     outer.scale.set(0.95, 1.0, 0.65);
-    outer.position.y = 0.11;
+    outer.position.y = 0.12;
     ear.add(outer);
 
-    const inner = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.22, 4), innerEarMat);
-    inner.rotation.y = Math.PI / 4;
+    const inner = new THREE.Mesh(new THREE.ConeGeometry(0.105, 0.24, 5), innerEarMat);
+    inner.rotation.y = Math.PI / 5;
     inner.scale.set(0.9, 1.0, 0.52);
-    inner.position.set(0, 0.09, 0.038);
+    inner.position.set(0, 0.1, 0.042);
     ear.add(inner);
+
+    // Soft white inner ear-fluff tufts
+    for (const fi of [-1, 1]) {
+      const fluff = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.1, 6), bellyMat);
+      fluff.position.set(fi * 0.035, 0.03, 0.068);
+      fluff.rotation.z = -fi * 0.35;
+      fluff.rotation.x = 0.25;
+      ear.add(fluff);
+    }
 
     return ear;
   };
@@ -342,23 +557,24 @@ export function buildCatCharacter(textures: ProceduralTexturePack): CharacterRig
   const earRight = makeCatEar(1);
   headGroup.add(earLeft, earRight);
 
-  // Curved S-shaped Feline Tail
+  // Thick multi-segment curled fluffy feline tail with cream-white tip
   const tailPivot = new THREE.Group();
   tailPivot.position.set(0, -0.22, -0.28);
   torsoGroup.add(tailPivot);
 
   const tailCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0, 0.04, -0.26),
-    new THREE.Vector3(0, 0.28, -0.46),
-    new THREE.Vector3(0, 0.56, -0.36),
-    new THREE.Vector3(0, 0.68, -0.52),
+    new THREE.Vector3(0, 0.05, -0.28),
+    new THREE.Vector3(0, 0.3, -0.5),
+    new THREE.Vector3(0, 0.6, -0.38),
+    new THREE.Vector3(0, 0.72, -0.54),
   ]);
-  const tailTube = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 22, 0.068, 10, false), coatMat);
+  const tailTube = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 24, 0.086, 12, false), coatMat);
   tailPivot.add(tailTube);
 
-  const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.078, 12, 10), bellyMat);
-  tailTip.position.set(0, 0.68, -0.52);
+  const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.104, 14, 12), bellyMat);
+  tailTip.scale.set(0.95, 1.1, 1.15);
+  tailTip.position.set(0, 0.72, -0.54);
   tailPivot.add(tailTip);
 
   // 4 Articulated Limbs
@@ -575,44 +791,68 @@ export function buildCatCharacter(textures: ProceduralTexturePack): CharacterRig
 
 export function buildDogCharacter(textures: ProceduralTexturePack): CharacterRig {
   const root = new THREE.Group();
+  const charTex = getCharTex();
 
-  const coatMat = new THREE.MeshStandardMaterial({
+  const coatMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     map: textures.dogClassic,
-    roughness: 0.78,
+    bumpMap: charTex.furBump,
+    bumpScale: 0.018,
+    roughness: 0.72,
     metalness: 0.04,
+    sheen: 0.65,
+    sheenRoughness: 0.55,
+    sheenColor: new THREE.Color(0xfff1d6),
+    envMapIntensity: 0.95,
   });
-  const bellyMat = new THREE.MeshStandardMaterial({
+  const bellyMat = new THREE.MeshPhysicalMaterial({
     color: 0xebd0ad,
-    roughness: 0.85,
+    bumpMap: charTex.furBump,
+    bumpScale: 0.014,
+    roughness: 0.76,
     metalness: 0.02,
+    sheen: 0.55,
+    sheenRoughness: 0.58,
+    sheenColor: new THREE.Color(0xffffff),
+    envMapIntensity: 0.85,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: 0x5c3018,
-    roughness: 0.68,
+    roughness: 0.6,
     metalness: 0.08,
+    envMapIntensity: 0.95,
   });
   const irisMat = new THREE.MeshPhysicalMaterial({
-    color: 0xb45309,
+    color: 0xffffff,
+    map: charTex.amberIris,
     emissive: 0x78350f,
-    emissiveIntensity: 0.2,
-    roughness: 0.1,
+    emissiveIntensity: 0.16,
+    roughness: 0.08,
     clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 1.25,
   });
-  const noseMat = new THREE.MeshStandardMaterial({
+  const noseMat = new THREE.MeshPhysicalMaterial({
     color: 0x18181b,
-    roughness: 0.22,
-    metalness: 0.1,
+    roughness: 0.1,
+    metalness: 0.08,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 1.35,
   });
   const collarMat = new THREE.MeshStandardMaterial({
     color: 0xb91c1c,
-    roughness: 0.45,
-    metalness: 0.2,
+    bumpMap: charTex.leatherBump,
+    bumpScale: 0.018,
+    roughness: 0.44,
+    metalness: 0.18,
+    envMapIntensity: 1.1,
   });
   const goldMat = new THREE.MeshStandardMaterial({
     color: 0xfbbf24,
-    metalness: 0.9,
-    roughness: 0.2,
+    metalness: 0.92,
+    roughness: 0.18,
+    envMapIntensity: 1.35,
   });
 
   // Main body pivot grounded at y = 0
@@ -623,27 +863,43 @@ export function buildDogCharacter(textures: ProceduralTexturePack): CharacterRig
   const torsoGroup = new THREE.Group();
   bodyPivot.add(torsoGroup);
 
-  // Broad muscular canine torso
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 0.4, 12, 18), coatMat);
+  // Soft pear-shaped plush athletic canine torso
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 0.4, 14, 20), coatMat);
   torso.scale.set(1.06, 1.05, 1.0);
   torsoGroup.add(torso);
 
-  // Thick chest ruff
-  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.31, 16, 14), bellyMat);
-  chest.scale.set(0.88, 1.12, 0.72);
+  const lowerDogPear = new THREE.Mesh(new THREE.SphereGeometry(0.37, 16, 14), coatMat);
+  lowerDogPear.scale.set(1.05, 0.88, 1.0);
+  lowerDogPear.position.set(0, -0.12, 0);
+  torsoGroup.add(lowerDogPear);
+
+  // Fluffy cream chest ruff
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 14), bellyMat);
+  chest.scale.set(0.9, 1.14, 0.74);
   chest.position.set(0, 0.02, 0.18);
   torsoGroup.add(chest);
 
-  // Tactical collar + brass dog tag
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.044, 10, 24), collarMat);
+  // Stitched leather collar + brass studs + hanging golden paw medal
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.048, 12, 26), collarMat);
   collar.rotation.x = Math.PI / 2;
   collar.position.set(0, 0.34, 0.02);
   torsoGroup.add(collar);
 
-  const tag = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.02, 16), goldMat);
+  const tag = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.024, 18), goldMat);
   tag.rotation.x = Math.PI / 2;
-  tag.position.set(0, 0.26, 0.32);
+  tag.position.set(0, 0.255, 0.325);
   torsoGroup.add(tag);
+  const tagPaw = createPawEmblem(accentMat, 1.05);
+  tagPaw.position.set(0, 0.255, 0.342);
+  torsoGroup.add(tagPaw);
+
+  // Brass studs around the dog's stitched leather collar
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + 0.3;
+    const stud = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 6), goldMat);
+    stud.position.set(Math.sin(a) * 0.32, 0.34, 0.02 + Math.cos(a) * 0.32);
+    torsoGroup.add(stud);
+  }
 
   // Super Werewolf Alpha Spines (shown when transformed)
   const superSpines = new THREE.Group();
@@ -662,55 +918,84 @@ export function buildDogCharacter(textures: ProceduralTexturePack): CharacterRig
   superSpines.visible = false;
   torsoGroup.add(superSpines);
 
-  // Sculpted Dog Head
+  // Sculpted Dog Head (Pixar-chibi style)
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 0.62, 0.08);
   torsoGroup.add(headGroup);
 
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 20), coatMat);
-  cranium.scale.set(1.02, 0.96, 1.02);
+  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.43, 26, 22), coatMat);
+  cranium.scale.set(1.04, 0.96, 1.02);
   headGroup.add(cranium);
 
-  // Distinct protruding canine snout
-  const snout = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.34), bellyMat);
-  snout.position.set(0, -0.075, 0.36);
-  headGroup.add(snout);
+  // Fluffy canine cheek fur tufts on both sides
+  for (const side of [-1, 1]) {
+    for (const [cy, rz] of [[-0.04, 0.44], [-0.12, 0.56]] as [number, number][]) {
+      const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.18, 8), coatMat);
+      tuft.position.set(side * 0.41, cy, 0.08);
+      tuft.rotation.z = -side * Math.PI * rz;
+      headGroup.add(tuft);
+    }
+  }
 
-  const snoutRound = new THREE.Mesh(new THREE.SphereGeometry(0.165, 16, 12), bellyMat);
-  snoutRound.scale.set(1.04, 0.72, 1.12);
-  snoutRound.position.set(0, -0.06, 0.38);
+  // Smooth sculpted cream canine muzzle/snout
+  const snoutRound = new THREE.Mesh(new THREE.SphereGeometry(0.185, 18, 14), bellyMat);
+  snoutRound.scale.set(1.08, 0.76, 1.18);
+  snoutRound.position.set(0, -0.065, 0.37);
   headGroup.add(snoutRound);
 
-  // Lower jaw + subtle fangs
+  for (const side of [-1, 1]) {
+    const jowl = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 10), bellyMat);
+    jowl.position.set(side * 0.09, -0.115, 0.41);
+    headGroup.add(jowl);
+  }
+
+  // Smiling lower jaw + peeking pink tongue + cute fangs
   const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.115, 12, 10), bellyMat);
   jaw.scale.set(1.0, 0.56, 1.15);
-  jaw.position.set(0, -0.185, 0.35);
+  jaw.position.set(0, -0.19, 0.36);
   headGroup.add(jaw);
+
+  const dogMouth = new THREE.Mesh(
+    new THREE.SphereGeometry(0.072, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0x3b0a18 }),
+  );
+  dogMouth.scale.set(1.2, 0.72, 0.6);
+  dogMouth.position.set(0, -0.155, 0.45);
+  headGroup.add(dogMouth);
+
+  const dogTongue = new THREE.Mesh(
+    new THREE.SphereGeometry(0.048, 10, 8),
+    new THREE.MeshPhysicalMaterial({ color: 0xfb7185, roughness: 0.2, clearcoat: 0.85 }),
+  );
+  dogTongue.scale.set(1.0, 0.48, 1.25);
+  dogTongue.position.set(0, -0.185, 0.485);
+  dogTongue.rotation.x = 0.28;
+  headGroup.add(dogTongue);
 
   const fangMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 });
   for (const side of [-1, 1]) {
     const fang = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.065, 6), fangMat);
     fang.rotation.x = Math.PI;
-    fang.position.set(side * 0.085, -0.155, 0.46);
+    fang.position.set(side * 0.088, -0.145, 0.48);
     headGroup.add(fang);
   }
 
-  // Glossy black canine nose
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.078, 14, 12), noseMat);
-  nose.scale.set(1.18, 0.82, 0.92);
-  nose.position.set(0, -0.015, 0.535);
+  // Shiny wet clearcoat black canine nose
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.082, 16, 14), noseMat);
+  nose.scale.set(1.2, 0.84, 0.94);
+  nose.position.set(0, -0.01, 0.545);
   headGroup.add(nose);
 
-  // Expressive eyes + bold canine eyebrows
+  // Large glossy eyes + sculpted rounded expressive eyebrows
   for (const side of [-1, 1]) {
     const eye = createExpressiveEye(irisMat);
-    eye.position.set(side * 0.165, 0.065, 0.345);
+    eye.position.set(side * 0.172, 0.068, 0.348);
     eye.rotation.y = side * 0.18;
     headGroup.add(eye);
 
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.048, 0.048), bellyMat);
-    brow.position.set(side * 0.165, 0.19, 0.37);
-    brow.rotation.z = -side * 0.25;
+    const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.11, 6, 10), bellyMat);
+    brow.position.set(side * 0.17, 0.205, 0.375);
+    brow.rotation.z = Math.PI / 2 - side * 0.24;
     brow.rotation.y = side * 0.14;
     headGroup.add(brow);
   }
@@ -769,7 +1054,10 @@ export function buildDogCharacter(textures: ProceduralTexturePack): CharacterRig
     new THREE.Vector3(0, 0.38, -0.36),
     new THREE.Vector3(0, 0.54, -0.22),
   ]);
-  const wolfTail = new THREE.Mesh(new THREE.TubeGeometry(wolfCurve, 18, 0.09, 10, false), coatMat);
+  const wolfTail = new THREE.Mesh(new THREE.TubeGeometry(wolfCurve, 20, 0.095, 12, false), coatMat);
+  const wolfTailTip = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 10), bellyMat);
+  wolfTailTip.position.set(0, 0.54, -0.22);
+  wolfTail.add(wolfTailTip);
   tailPivot.add(wolfTail);
 
   const shibaTail = new THREE.Mesh(
@@ -945,11 +1233,13 @@ export function applyCatAppearance(
   gear: GearLoadout,
   textures: ProceduralTexturePack,
 ) {
+  const charTex = getCharTex();
   // Reset default coat properties
   rig.coatMat.emissive.setHex(0x000000);
   rig.coatMat.emissiveIntensity = 0;
-  rig.coatMat.metalness = 0.05;
-  rig.coatMat.roughness = 0.76;
+  rig.coatMat.metalness = 0.04;
+  rig.coatMat.roughness = 0.72;
+  rig.irisMat.map = charTex.amberIris;
 
   switch (skin) {
     case 'classic':
@@ -957,17 +1247,17 @@ export function applyCatAppearance(
       rig.coatMat.color.setHex(breed === 'ninja' ? 0x52525b : breed === 'mage' ? 0xf1f5f9 : 0xffffff);
       rig.bellyMat.color.setHex(breed === 'ninja' ? 0xd4d4d8 : 0xfef3dc);
       rig.accentMat.color.setHex(breed === 'ninja' ? 0xef4444 : 0x9c3e0b);
-      rig.irisMat.color.setHex(breed === 'mage' ? 0xa855f7 : 0x22c55e);
-      rig.irisMat.emissive.setHex(breed === 'mage' ? 0x7e22ce : 0x15803d);
+      rig.irisMat.color.setHex(breed === 'mage' ? 0xe9d5ff : 0xffffff);
+      rig.irisMat.emissive.setHex(breed === 'mage' ? 0x7e22ce : 0x92400e);
       rig.noseMat.color.setHex(0xf472b6);
-      rig.collarMat.color.setHex(0xdc2626);
+      rig.collarMat.color.setHex(0x1d4ed8);
       break;
     case 'sakura':
       rig.coatMat.map = textures.catSakura;
       rig.coatMat.color.setHex(0xffffff);
       rig.bellyMat.color.setHex(0xfff1f5);
       rig.accentMat.color.setHex(0xbe185d);
-      rig.irisMat.color.setHex(0xec4899);
+      rig.irisMat.color.setHex(0xfbcfe8);
       rig.irisMat.emissive.setHex(0xbe185d);
       rig.noseMat.color.setHex(0xfb7185);
       rig.collarMat.color.setHex(0xf472b6);
@@ -979,7 +1269,8 @@ export function applyCatAppearance(
       rig.coatMat.roughness = 0.28;
       rig.bellyMat.color.setHex(0x94a3b8);
       rig.accentMat.color.setHex(0x22d3ee);
-      rig.irisMat.color.setHex(0x22d3ee);
+      rig.irisMat.map = charTex.iceIris;
+      rig.irisMat.color.setHex(0xffffff);
       rig.irisMat.emissive.setHex(0x06b6d4);
       rig.noseMat.color.setHex(0x38bdf8);
       rig.collarMat.color.setHex(0x0f172a);
@@ -991,8 +1282,8 @@ export function applyCatAppearance(
       rig.coatMat.roughness = 0.22;
       rig.bellyMat.color.setHex(0xfef9c3);
       rig.accentMat.color.setHex(0xb45309);
-      rig.irisMat.color.setHex(0x10b981);
-      rig.irisMat.emissive.setHex(0x047857);
+      rig.irisMat.color.setHex(0xffffff);
+      rig.irisMat.emissive.setHex(0xb45309);
       rig.noseMat.color.setHex(0xf59e0b);
       rig.collarMat.color.setHex(0x991b1b);
       break;
@@ -1002,7 +1293,7 @@ export function applyCatAppearance(
       rig.coatMat.roughness = 0.62;
       rig.bellyMat.color.setHex(0xf8fafc);
       rig.accentMat.color.setHex(0x18181b);
-      rig.irisMat.color.setHex(0xfbbf24);
+      rig.irisMat.color.setHex(0xffffff);
       rig.irisMat.emissive.setHex(0xb45309);
       rig.noseMat.color.setHex(0x27272a);
       rig.collarMat.color.setHex(0x18181b);
@@ -1014,13 +1305,15 @@ export function applyCatAppearance(
       rig.coatMat.roughness = 0.34;
       rig.bellyMat.color.setHex(0xf0f9ff);
       rig.accentMat.color.setHex(0x0284c7);
-      rig.irisMat.color.setHex(0x38bdf8);
+      rig.irisMat.map = charTex.iceIris;
+      rig.irisMat.color.setHex(0xffffff);
       rig.irisMat.emissive.setHex(0x0284c7);
       rig.noseMat.color.setHex(0x0ea5e9);
       rig.collarMat.color.setHex(0x0369a1);
       break;
   }
   rig.coatMat.needsUpdate = true;
+  rig.irisMat.needsUpdate = true;
 
   // Toggle skin & breed accessories (hide mage hat if warrior helmet is equipped so they never clip)
   rig.accessories.breedNinja.visible = breed === 'ninja';
@@ -1039,11 +1332,13 @@ export function applyDogAppearance(
   gear: GearLoadout,
   textures: ProceduralTexturePack,
 ) {
+  const charTex = getCharTex();
   rig.coatMat.emissive.setHex(0x000000);
   rig.coatMat.emissiveMap = null;
   rig.coatMat.emissiveIntensity = 0;
-  rig.coatMat.metalness = 0.05;
-  rig.coatMat.roughness = 0.78;
+  rig.coatMat.metalness = 0.04;
+  rig.coatMat.roughness = 0.72;
+  rig.irisMat.map = charTex.amberIris;
 
   const usePerkyEars = skin === 'shiba' || skin === 'husky' || skin === 'mecha' || skin === 'lava';
   rig.accessories.floppyEarL.visible = !usePerkyEars;
@@ -1060,7 +1355,7 @@ export function applyDogAppearance(
       rig.coatMat.color.setHex(0xffffff);
       rig.bellyMat.color.setHex(0xebd0ad);
       rig.accentMat.color.setHex(0x5c3018);
-      rig.irisMat.color.setHex(0xb45309);
+      rig.irisMat.color.setHex(0xffffff);
       rig.irisMat.emissive.setHex(0x78350f);
       rig.noseMat.color.setHex(0x18181b);
       rig.collarMat.color.setHex(0xb91c1c);
@@ -1070,8 +1365,8 @@ export function applyDogAppearance(
       rig.coatMat.color.setHex(0xffffff);
       rig.bellyMat.color.setHex(0xfff7e6);
       rig.accentMat.color.setHex(0xb45309);
-      rig.irisMat.color.setHex(0x451a03);
-      rig.irisMat.emissive.setHex(0x000000);
+      rig.irisMat.color.setHex(0xffffff);
+      rig.irisMat.emissive.setHex(0x451a03);
       rig.noseMat.color.setHex(0x18181b);
       rig.collarMat.color.setHex(0xdc2626);
       break;
@@ -1080,7 +1375,8 @@ export function applyDogAppearance(
       rig.coatMat.color.setHex(0xffffff);
       rig.bellyMat.color.setHex(0xf8fafc);
       rig.accentMat.color.setHex(0x334155);
-      rig.irisMat.color.setHex(0x38bdf8);
+      rig.irisMat.map = charTex.iceIris;
+      rig.irisMat.color.setHex(0xffffff);
       rig.irisMat.emissive.setHex(0x0284c7);
       rig.noseMat.color.setHex(0x0f172a);
       rig.collarMat.color.setHex(0x2563eb);
@@ -1092,7 +1388,8 @@ export function applyDogAppearance(
       rig.coatMat.roughness = 0.24;
       rig.bellyMat.color.setHex(0xcbd5e1);
       rig.accentMat.color.setHex(0x1e293b);
-      rig.irisMat.color.setHex(0x38bdf8);
+      rig.irisMat.map = charTex.iceIris;
+      rig.irisMat.color.setHex(0xffffff);
       rig.irisMat.emissive.setHex(0x0284c7);
       rig.noseMat.color.setHex(0x334155);
       rig.collarMat.color.setHex(0x0ea5e9);
@@ -1106,7 +1403,7 @@ export function applyDogAppearance(
       rig.coatMat.color.setHex(0xffffff);
       rig.bellyMat.color.setHex(0x431407);
       rig.accentMat.color.setHex(0x1c1917);
-      rig.irisMat.color.setHex(0xfacc15);
+      rig.irisMat.color.setHex(0xfef08a);
       rig.irisMat.emissive.setHex(0xea580c);
       rig.noseMat.color.setHex(0x292524);
       rig.collarMat.color.setHex(0x9a3412);
@@ -1117,13 +1414,14 @@ export function applyDogAppearance(
       rig.coatMat.roughness = 0.55;
       rig.bellyMat.color.setHex(0xfef3c7);
       rig.accentMat.color.setHex(0x1e1b4b);
-      rig.irisMat.color.setHex(0xf59e0b);
+      rig.irisMat.color.setHex(0xffffff);
       rig.irisMat.emissive.setHex(0xb45309);
       rig.noseMat.color.setHex(0x18181b);
       rig.collarMat.color.setHex(0xfbbf24);
       break;
   }
   rig.coatMat.needsUpdate = true;
+  rig.irisMat.needsUpdate = true;
 
   rig.accessories.skinShiba.visible = skin === 'shiba';
   rig.accessories.skinMecha.visible = skin === 'mecha';

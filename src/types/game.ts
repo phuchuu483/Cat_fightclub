@@ -11,6 +11,7 @@ export type GameMode = 'royale' | 'combat' | 'classic';
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'victory' | 'gameover';
 export type DogSkinChoice = 'random' | DogSkinId;
 export type CameraViewMode = 'third' | 'first';
+export type GraphicsQualityId = 'low' | 'medium' | 'high' | 'cinematic';
 
 export interface GameConfig {
   mode: GameMode;
@@ -19,6 +20,7 @@ export interface GameConfig {
   dogSkin: DogSkinChoice;
   timeOfDay: TimeOfDayId;
   cameraView: CameraViewMode;
+  graphicsQuality: GraphicsQualityId;
 }
 
 export interface KillFeedItem {
@@ -69,6 +71,8 @@ export interface HudSnapshot {
   toast: string | null;
   killFeed: KillFeedItem[];
   placement: number;
+  drawCalls?: number;
+  fps?: number;
 }
 
 export const WEAPON_META: Record<

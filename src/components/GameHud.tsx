@@ -418,7 +418,7 @@ export function GameHud({
               <div className="text-xs font-semibold leading-tight">
                 {hud.gear.weapon !== 'none' ? weaponMeta.short : 'Bắn / Cào'}
               </div>
-              <div className="text-[10px] text-slate-400">G / Trái</div>
+              <div className="text-[10px] text-slate-400">Trái / G</div>
             </div>
             <span className="text-[11px] font-semibold text-sky-300 tabular-nums">
               {hud.gear.weapon !== 'none' ? (hud.fireCd > 0.05 ? fmtCd(hud.fireCd) : `${hud.weaponAmmo}`) : 'Cào'}
@@ -490,7 +490,7 @@ export function GameHud({
           >
             <div>
               <div className="text-xs font-semibold leading-tight">Đồng đội</div>
-              <div className="text-[10px] text-slate-400">C / I</div>
+              <div className="text-[10px] text-slate-400">Giữa / C</div>
             </div>
             <span className="text-[11px] font-semibold text-sky-300 tabular-nums">
               {fmtCd(hud.summonCd)}
@@ -508,8 +508,9 @@ export function GameHud({
                   : 'border-slate-700 bg-[#182132] text-slate-300'
             }`}
           >
-            <div className="min-w-[66px]">
+            <div className="min-w-[78px]">
               <div className="text-xs font-semibold leading-tight">Biến hình</div>
+              <div className="text-[10px] text-slate-400">Phải / Q</div>
               <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                 <div
                   className={`h-full transition-all duration-150 ${
@@ -558,9 +559,7 @@ export function GameHud({
         </div>
 
         <p className="hidden text-[11px] font-medium text-slate-200/90 drop-shadow sm:block">
-          {isFirstPerson
-            ? 'WASD di chuyển · Di chuột xoay & ngắm bắn · Chuột trái bắn/cào · Chuột phải ném len · Space nhảy kép · V đổi góc nhìn · R chơi lại'
-            : 'WASD / Mũi tên di chuyển · Di chuột xoay camera · Chuột trái bắn/cào · Chuột phải ném len · Space nhảy kép · V góc nhìn thứ nhất · R chơi lại'}
+          Chuột trái đánh/bắn • Chuột phải biến hình • Chuột giữa gọi đồng đội • E ném len • Space nhảy kép • Shift lướt né • Esc hiện chuột / tạm dừng
         </p>
       </div>
     </div>

@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type {
   CharacterActionId,
   DogSkinId,
@@ -12,6 +15,7 @@ import {
   type CameraViewMode,
   type GameConfig,
   type GamePhase,
+  type GraphicsQualityId,
   type HudSnapshot,
   type KillFeedItem,
 } from '../types/game';
@@ -24,6 +28,10 @@ import {
   updateCharacterAnimation,
   type CharacterRig,
 } from './characters3d';
+import {
+  CINEMATIC_LIGHT_PRESETS,
+  createCinematicEnvMap,
+} from './cinematicLighting';
 import { createLootCrateMesh, createWeaponRig, type WeaponRig } from './gear3d';
 import { createProceduralTexturePack, type ProceduralTexturePack } from './textures';
 import {
@@ -153,7 +161,12 @@ export class MeoVsChoGameEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private textures: ProceduralTexturePack;
-  private envRenderTarget: THREE.WebGLRenderTarget;
+  private envHandle: ReturnType<typeof createCinematicEnvMap> | null = null;
+  private currentEnvTime: TimeOfDayId | null = null;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private useComposer = false;
+  private graphicsQuality: GraphicsQualityId = 'high';
   private world: WorldController;
 
   private sunLight!: THREE.DirectionalLight;
@@ -236,6 +249,7 @@ export class MeoVsChoGameEngine {
   private edgeTurnDir = 0;
   private lastPointerX = 0;
   private lastPointerY = 0;
+  private lastTransformToastAt = -10;
 
   // First-person 3D cat paws & weapon viewmodel
   private fpRig!: THREE.Group;
@@ -270,9 +284,13 @@ export class MeoVsChoGameEngine {
   private onPointerMoveBound: (e: PointerEvent) => void;
   private onPointerUpBound: () => void;
   private onPointerLeaveBound: () => void;
+  private onWindowBlurBound: () => void;
+  private onVisibilityChangeBound: () => void;
   private onWheelBound: (e: WheelEvent) => void;
   private onPointerLockChangeBound: () => void;
   private onContextMenuBound: (e: MouseEvent) => void;
+  private onAuxClickBound: (e: MouseEvent) => void;
+  private onMouseDownMiddleGuardBound: (e: MouseEvent) => void;
   private onContextLostBound: (e: Event) => void;
   private onContextRestoredBound: () => void;
 
@@ -314,15 +332,13 @@ export class MeoVsChoGameEngine {
     this.renderer.setSize(width, height);
     container.appendChild(this.renderer.domElement);
 
-    // Scene & Studio IBL
+    // Scene & Cinematic Golden-Hour HDRI IBL
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x8fd3f4);
-    this.scene.fog = new THREE.FogExp2(0x8fd3f4, 0.0062);
+    const initPreset = CINEMATIC_LIGHT_PRESETS[initialConfig.timeOfDay ?? 'day'];
+    this.scene.background = new THREE.Color(initPreset.skyHorizonColor);
+    this.scene.fog = new THREE.Fog(initPreset.fogColor, initPreset.fogNear, initPreset.fogFar);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.envRenderTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    this.scene.environment = this.envRenderTarget.texture;
-    pmrem.dispose();
+    this.rebuildEnvMap(initialConfig.timeOfDay ?? 'day');
 
     this.camera = new THREE.PerspectiveCamera(48, width / height, 0.08, 260);
     this.camera.position.set(-22, 22, 36);
@@ -368,9 +384,19 @@ export class MeoVsChoGameEngine {
     this.onPointerMoveBound = this.handlePointerMove.bind(this);
     this.onPointerUpBound = this.handlePointerUp.bind(this);
     this.onPointerLeaveBound = this.handlePointerLeave.bind(this);
+    this.onWindowBlurBound = this.clearInputs.bind(this);
+    this.onVisibilityChangeBound = () => {
+      if (document.hidden) this.clearInputs();
+    };
     this.onWheelBound = this.handleWheel.bind(this);
     this.onPointerLockChangeBound = this.handlePointerLockChange.bind(this);
     this.onContextMenuBound = (e: MouseEvent) => e.preventDefault();
+    this.onAuxClickBound = (e: MouseEvent) => {
+      if (e.button === 1) e.preventDefault();
+    };
+    this.onMouseDownMiddleGuardBound = (e: MouseEvent) => {
+      if (e.button === 1) e.preventDefault();
+    };
     this.onContextLostBound = (e: Event) => {
       e.preventDefault();
       this.onContextLostCb?.(true);
@@ -380,13 +406,17 @@ export class MeoVsChoGameEngine {
     window.addEventListener('resize', this.onResizeBound);
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
-    window.addEventListener('blur', this.onPointerLeaveBound);
+    window.addEventListener('blur', this.onWindowBlurBound);
+    document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
     document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
     document.addEventListener('pointerleave', this.onPointerLeaveBound);
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.onPointerDownBound);
+    dom.addEventListener('mousedown', this.onMouseDownMiddleGuardBound);
+    dom.addEventListener('auxclick', this.onAuxClickBound);
     window.addEventListener('pointermove', this.onPointerMoveBound);
     window.addEventListener('pointerup', this.onPointerUpBound);
+    window.addEventListener('pointercancel', this.onPointerUpBound);
     dom.addEventListener('wheel', this.onWheelBound, { passive: true });
     dom.addEventListener('contextmenu', this.onContextMenuBound);
     dom.addEventListener('webglcontextlost', this.onContextLostBound, false);
@@ -527,25 +557,21 @@ export class MeoVsChoGameEngine {
     this.setCameraView(this.cameraView === 'third' ? 'first' : 'third', true);
   }
 
-  public togglePointerLock() {
-    if (this.phase !== 'playing') return;
-    if (document.pointerLockElement === this.renderer.domElement) {
-      this.releasePointerLock();
-    } else {
-      try {
-        const res = this.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
-        if (res && typeof res.catch === 'function') {
-          res.catch(() => {
-            this.showToast('Di chuyển chuột trực tiếp trên màn hình để xoay góc nhìn');
-          });
-        }
-      } catch {
-        this.showToast('Di chuyển chuột trực tiếp trên màn hình để xoay góc nhìn');
+  public requestPointerLock(): void {
+    this.renderer.domElement.style.cursor = 'none';
+    if (document.pointerLockElement === this.renderer.domElement) return;
+    try {
+      const res = this.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
+      if (res && typeof res.catch === 'function') {
+        res.catch(() => {});
       }
+    } catch {
+      // Ignore pointer lock rejection in headless/restricted browsers
     }
   }
 
-  private releasePointerLock() {
+  public exitPointerLock(): void {
+    this.renderer.domElement.style.cursor = 'default';
     if (document.pointerLockElement === this.renderer.domElement) {
       try {
         document.exitPointerLock?.();
@@ -556,13 +582,36 @@ export class MeoVsChoGameEngine {
     this.pointerLocked = false;
   }
 
-  private handlePointerLockChange() {
-    this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
+  public togglePointerLock() {
+    if (this.phase !== 'playing') return;
+    if (document.pointerLockElement === this.renderer.domElement) {
+      this.exitPointerLock();
+    } else {
+      this.requestPointerLock();
+    }
+  }
+
+  private releasePointerLock() {
+    this.exitPointerLock();
+  }
+
+  private clearInputs() {
+    this.keys.clear();
+    this.virtualInput.up = false;
+    this.virtualInput.down = false;
+    this.virtualInput.left = false;
+    this.virtualInput.right = false;
+    this.isDraggingOrbit = false;
     this.hasLastPointer = false;
     this.edgeTurnDir = 0;
-    if (this.pointerLocked) {
-      this.isDraggingOrbit = false;
+  }
+
+  private handlePointerLockChange() {
+    this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
+    if (!this.pointerLocked && this.phase !== 'playing') {
+      this.renderer.domElement.style.cursor = 'default';
     }
+    this.clearInputs();
     this.emitHud();
   }
 
@@ -593,41 +642,116 @@ export class MeoVsChoGameEngine {
     this.scene.add(this.rimLight);
   }
 
+  private rebuildEnvMap(timeOfDay: TimeOfDayId) {
+    if (this.currentEnvTime === timeOfDay && this.envHandle) return;
+    this.envHandle?.dispose();
+    this.envHandle = createCinematicEnvMap(this.renderer, timeOfDay);
+    this.scene.environment = this.envHandle.envMap;
+    this.currentEnvTime = timeOfDay;
+  }
+
+  private ensureComposer() {
+    if (this.composer) return;
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+    const composer = new EffectComposer(this.renderer);
+    composer.addPass(new RenderPass(this.scene, this.camera));
+    const bloom = new UnrealBloomPass(new THREE.Vector2(width, height), 0.22, 0.45, 0.86);
+    composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+    composer.setSize(width, height);
+    composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer = composer;
+    this.bloomPass = bloom;
+  }
+
+  public setGraphicsQuality(tier: GraphicsQualityId) {
+    this.graphicsQuality = tier;
+    this.config = { ...this.config, graphicsQuality: tier };
+    this.world.setQualityTier(tier);
+
+    const maxDpr = window.devicePixelRatio || 1;
+    const dpr = this.isSoftwareGl
+      ? 1
+      : tier === 'low'
+        ? 1
+        : tier === 'medium'
+          ? Math.min(maxDpr, 1.25)
+          : tier === 'high'
+            ? Math.min(maxDpr, 1.5)
+            : Math.min(maxDpr, 2.0);
+    this.renderer.setPixelRatio(dpr);
+
+    const enableShadows = !this.isSoftwareGl && tier !== 'low';
+    this.renderer.shadowMap.enabled = enableShadows;
+    this.sunLight.castShadow = enableShadows;
+    if (enableShadows) {
+      const shadowSize = tier === 'medium' ? 1024 : 2048;
+      if (this.sunLight.shadow.mapSize.x !== shadowSize) {
+        this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+
+    // Auto-downgrade Bloom on software GL so software renderers never freeze
+    const wantsBloom = !this.isSoftwareGl && (tier === 'high' || tier === 'cinematic');
+    if (wantsBloom) {
+      this.ensureComposer();
+      if (this.bloomPass) {
+        if (tier === 'cinematic') {
+          this.bloomPass.strength = 0.34;
+          this.bloomPass.threshold = 0.78;
+          this.bloomPass.radius = 0.58;
+        } else {
+          this.bloomPass.strength = 0.22;
+          this.bloomPass.threshold = 0.86;
+          this.bloomPass.radius = 0.45;
+        }
+      }
+      this.useComposer = true;
+    } else {
+      this.useComposer = false;
+    }
+
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+    this.renderer.setSize(width, height);
+    if (this.composer) {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(width, height);
+    }
+  }
+
   public setTimeOfDay(timeOfDay: TimeOfDayId) {
     this.config = { ...this.config, timeOfDay };
     this.world.setTimeOfDay(timeOfDay);
-    const fog = this.scene.fog as THREE.FogExp2;
-    if (timeOfDay === 'day') {
-      (this.scene.background as THREE.Color).setHex(0x8fd3f4);
-      fog.color.setHex(0x8fd3f4);
-      fog.density = 0.0062;
-      this.sunLight.color.setHex(0xfff4df);
-      this.sunLight.intensity = 2.2;
-      this.sunLight.position.set(28, 42, 26);
-      this.hemiLight.color.setHex(0xcbe8ff);
-      this.hemiLight.groundColor.setHex(0x3f5432);
-      this.hemiLight.intensity = 0.95;
-    } else if (timeOfDay === 'sunset') {
-      (this.scene.background as THREE.Color).setHex(0xe8956b);
-      fog.color.setHex(0xe8956b);
-      fog.density = 0.0074;
-      this.sunLight.color.setHex(0xffb46b);
-      this.sunLight.intensity = 2.4;
-      this.sunLight.position.set(-38, 16, 24);
-      this.hemiLight.color.setHex(0xfed7aa);
-      this.hemiLight.groundColor.setHex(0x3b2c35);
-      this.hemiLight.intensity = 0.8;
+    const preset = CINEMATIC_LIGHT_PRESETS[timeOfDay];
+
+    (this.scene.background as THREE.Color).setHex(preset.skyHorizonColor);
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.color.setHex(preset.fogColor);
+      this.scene.fog.near = preset.fogNear;
+      this.scene.fog.far = preset.fogFar;
     } else {
-      (this.scene.background as THREE.Color).setHex(0x111829);
-      fog.color.setHex(0x111829);
-      fog.density = 0.0085;
-      this.sunLight.color.setHex(0x93c5fd);
-      this.sunLight.intensity = 0.95;
-      this.sunLight.position.set(-22, 36, -24);
-      this.hemiLight.color.setHex(0x3b4d78);
-      this.hemiLight.groundColor.setHex(0x121824);
-      this.hemiLight.intensity = 0.65;
+      this.scene.fog = new THREE.Fog(preset.fogColor, preset.fogNear, preset.fogFar);
     }
+
+    this.sunLight.color.setHex(preset.sunColor);
+    this.sunLight.intensity = preset.sunIntensity;
+    this.sunLight.position.set(preset.sunPosition[0], preset.sunPosition[1], preset.sunPosition[2]);
+
+    this.hemiLight.color.setHex(preset.hemiSkyColor);
+    this.hemiLight.groundColor.setHex(preset.hemiGroundColor);
+    this.hemiLight.intensity = preset.hemiIntensity;
+
+    this.rimLight.color.setHex(preset.fillColor);
+    this.rimLight.intensity = preset.fillIntensity;
+    this.rimLight.position.set(preset.fillPosition[0], preset.fillPosition[1], preset.fillPosition[2]);
+
+    this.renderer.toneMappingExposure = preset.toneMappingExposure;
+    this.rebuildEnvMap(timeOfDay);
   }
 
   public applyConfig(cfg: GameConfig) {
@@ -642,6 +766,7 @@ export class MeoVsChoGameEngine {
     );
     this.syncFpAppearance();
     this.setTimeOfDay(cfg.timeOfDay);
+    this.setGraphicsQuality(cfg.graphicsQuality ?? 'high');
     if (this.phase === 'menu' && this.enemies.length > 0) {
       const previewSkin: DogSkinId = cfg.dogSkin === 'random' ? 'shiba' : cfg.dogSkin;
       applyDogAppearance(this.enemies[0].rig, previewSkin, this.enemies[0].gear, this.textures);
@@ -718,7 +843,9 @@ export class MeoVsChoGameEngine {
   public startGame(cfg: GameConfig) {
     gameAudio.unlock();
     gameAudio.startBgm();
+    gameAudio.catMeow('happy');
     this.config = cfg;
+    this.clearInputs();
     this.clearDynamicEntities();
 
     this.phase = 'playing';
@@ -773,6 +900,7 @@ export class MeoVsChoGameEngine {
     this.syncFpAppearance();
     this.setTimeOfDay(cfg.timeOfDay);
     this.setCameraView(cfg.cameraView, false);
+    this.requestPointerLock();
 
     if (cfg.mode === 'royale') {
       this.totalFighters = 8;
@@ -842,21 +970,20 @@ export class MeoVsChoGameEngine {
   public togglePause() {
     if (this.phase === 'playing') {
       this.phase = 'paused';
-      this.keys.clear();
-      this.hasLastPointer = false;
-      this.edgeTurnDir = 0;
-      this.releasePointerLock();
+      this.clearInputs();
+      this.exitPointerLock();
       this.emitHud();
     } else if (this.phase === 'paused') {
       this.phase = 'playing';
-      this.hasLastPointer = false;
-      this.edgeTurnDir = 0;
+      this.clearInputs();
+      this.requestPointerLock();
       this.clock.getDelta();
       this.emitHud();
     }
   }
 
   public returnToMenu() {
+    this.clearInputs();
     this.releasePointerLock();
     this.setupMenuShowcase();
     this.emitHud();
@@ -939,6 +1066,9 @@ export class MeoVsChoGameEngine {
         boots: false,
         helmet: boss,
       });
+    }
+    if (isBossWave) {
+      gameAudio.dogHowl(true);
     }
     this.showToast(
       isBossWave
@@ -1256,6 +1386,7 @@ export class MeoVsChoGameEngine {
       this.camShake = Math.max(this.camShake, 0.28);
       this.spawnProjectile(origin, dir, 22, meta.damage * dmgMult, 'rocket', 'player', 0, 'Mèo');
     }
+    gameAudio.catMeow('attack');
 
     this.weaponAmmo--;
     if (this.weaponAmmo <= 0) {
@@ -1274,6 +1405,7 @@ export class MeoVsChoGameEngine {
     this.attackAnimTimer = 0.26;
     this.fpLeftSwipe = 1.0;
     gameAudio.claw();
+    gameAudio.catMeow('attack');
 
     const dir = this.findAimDirection(4.2);
     const dmg = (isNinja ? 28 : 24) * (this.transformActive ? 1.5 : 1.0);
@@ -1290,6 +1422,7 @@ export class MeoVsChoGameEngine {
     this.attackAnimTimer = 0.25;
     this.fpLeftSwipe = 0.9;
     gameAudio.yarn();
+    gameAudio.catMeow('attack');
 
     const dir = this.findAimDirection(22);
     const originY =
@@ -1312,6 +1445,7 @@ export class MeoVsChoGameEngine {
     this.dashTimer = 0.26;
     this.invulnTimer = Math.max(this.invulnTimer, 0.42);
     gameAudio.dash();
+    gameAudio.catMeow('attack');
     this.spawnBurst(this.playerPos, 0x38bdf8, 2.0, 0.26);
     this.emitHud();
   }
@@ -1324,6 +1458,8 @@ export class MeoVsChoGameEngine {
     }
     this.summonCd = 12;
     gameAudio.summon();
+    gameAudio.catMeow('summon');
+    window.setTimeout(() => gameAudio.catMeow('happy', 1.32), 230);
 
     const rig = buildCatCharacter(this.textures);
     applyCatAppearance(
@@ -1363,7 +1499,11 @@ export class MeoVsChoGameEngine {
     if (this.phase !== 'playing') return;
     if (this.transformActive) return;
     if (this.transformCharge < 100) {
-      this.showToast(`Cần đủ 100% năng lượng để Biến hình (${Math.floor(this.transformCharge)}%)`);
+      if (this.elapsed - this.lastTransformToastAt >= 0.75) {
+        this.lastTransformToastAt = this.elapsed;
+        this.showToast(`⚡ Chưa đủ 100% nộ biến hình! (${Math.floor(this.transformCharge)}%)`);
+        this.emitHud();
+      }
       return;
     }
     this.transformCharge = 0;
@@ -1372,6 +1512,7 @@ export class MeoVsChoGameEngine {
     this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 25);
     this.camShake = Math.max(this.camShake, 0.35);
     gameAudio.transform();
+    gameAudio.catRoar();
     this.spawnBurst(this.playerPos, 0xf59e0b, 4.0, 0.45);
     this.showToast('🐯 BIẾN HÌNH HỔ VƯƠNG SIÊU CẤP! (+50% Sát thương, +25 HP)');
     this.emitHud();
@@ -1494,6 +1635,7 @@ export class MeoVsChoGameEngine {
       this.dynamicGroup.remove(enemy.rig.root, enemy.shadow);
       this.spawnBurst(enemy.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 0xf97316, 3.0, 0.38);
       gameAudio.ko();
+      gameAudio.dogWhimper(enemy.isBoss);
 
       // Drop loot crate when enemy is eliminated
       if (Math.random() < 0.7) {
@@ -1511,6 +1653,11 @@ export class MeoVsChoGameEngine {
       }
 
       this.checkWinOrNextWave();
+    } else if (!enemy.transformed && enemy.hp <= enemy.maxHp * 0.35) {
+      enemy.transformed = true;
+      gameAudio.dogHowl(enemy.isBoss);
+    } else if (dmg >= 28 || this.transformActive) {
+      gameAudio.dogWhimper(enemy.isBoss);
     }
   }
 
@@ -1529,6 +1676,7 @@ export class MeoVsChoGameEngine {
       this.invulnTimer = sourceLabel === 'Vòng Bo' ? 0.55 : 0.7;
       this.camShake = Math.max(this.camShake, 0.26);
       gameAudio.hurt();
+      gameAudio.catMeow('hurt');
     }
 
     if (this.playerHp <= 0) {
@@ -1554,6 +1702,7 @@ export class MeoVsChoGameEngine {
       this.fpRig.visible = false;
       this.playerRig.root.visible = true;
       gameAudio.victory();
+      gameAudio.catMeow('victory');
       this.showToast('🏆 TOP 1 VICTORY ROYALE! Mèo thống trị hòn đảo 3D!', 5);
       this.emitHud();
     } else if (this.config.mode === 'combat' && aliveEnemies.length === 0) {
@@ -1604,13 +1753,13 @@ export class MeoVsChoGameEngine {
       }
     }
 
-    // Input direction relative to camera yaw
+    // Input direction relative to camera yaw (tracked by layout/IME-independent e.code)
     const fInput =
-      (this.keys.has('w') || this.keys.has('arrowup') || this.virtualInput.up ? 1 : 0) -
-      (this.keys.has('s') || this.keys.has('arrowdown') || this.virtualInput.down ? 1 : 0);
+      (this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.virtualInput.up ? 1 : 0) -
+      (this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.virtualInput.down ? 1 : 0);
     const rInput =
-      (this.keys.has('d') || this.keys.has('arrowright') || this.virtualInput.right ? 1 : 0) -
-      (this.keys.has('a') || this.keys.has('arrowleft') || this.virtualInput.left ? 1 : 0);
+      (this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.virtualInput.right ? 1 : 0) -
+      (this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.virtualInput.left ? 1 : 0);
 
     const baseSpeed =
       (this.config.catBreed === 'ninja' ? 10.6 : 9.2) *
@@ -1819,11 +1968,17 @@ export class MeoVsChoGameEngine {
           moving = true;
         }
 
+        // Occasional close-range growl / boss intimidation
+        if (!targetIsLoot && !outsideStorm && dist < 7.0 && (e.isBoss || Math.random() < dt * 0.45)) {
+          gameAudio.dogGrowl(e.isBoss);
+        }
+
         // Combat attack when in range
         if (!targetIsLoot && !outsideStorm && e.attackCd <= 0) {
           if (hasGun && dist < 17) {
             e.attackCd = e.gear.weapon === 'bazooka' ? 2.6 : 1.65;
             e.attackAnimTimer = 0.28;
+            gameAudio.dogBark(e.isBoss);
             const origin = new THREE.Vector3(
               e.pos.x + (dx / dist) * 0.8,
               e.pos.y + 1.0,
@@ -1836,6 +1991,7 @@ export class MeoVsChoGameEngine {
           } else if (dist < 2.4) {
             e.attackCd = e.isBoss ? 1.15 : 1.35;
             e.attackAnimTimer = 0.3;
+            gameAudio.dogBark(e.isBoss);
             const meleeDmg = e.isBoss ? 18 : 11;
             if (targetEnemy) {
               this.damageEnemy(targetEnemy, meleeDmg * 1.4, e.name, 'Cắn', false);
@@ -2107,6 +2263,9 @@ export class MeoVsChoGameEngine {
         f.mesh.position.y = f.pos.y + Math.sin(this.elapsed * 3.5 + f.bobPhase) * 0.22;
         if (Math.hypot(this.playerPos.x - f.pos.x, this.playerPos.z - f.pos.z) < 1.5) {
           gameAudio.pickup();
+          if (f.golden) {
+            gameAudio.catMeow('happy', 1.08);
+          }
           this.bumpCombo();
           this.addScore(f.golden ? 100 : 35);
           this.addTransformCharge(f.golden ? 22 : 10);
@@ -2139,6 +2298,7 @@ export class MeoVsChoGameEngine {
 
   private applyLootToPlayer(l: LootDrop) {
     gameAudio.pickup();
+    gameAudio.catMeow('happy', 1.08);
     this.addScore(40);
     this.spawnBurst(l.pos.clone().add(new THREE.Vector3(0, 0.6, 0)), 0xfacc15, 2.0, 0.28);
 
@@ -2225,14 +2385,14 @@ export class MeoVsChoGameEngine {
     if (this.cameraView === 'first' && this.phase === 'playing') {
       const eyeHeight = this.transformActive ? 1.85 : 1.52;
       const isMoving =
-        this.keys.has('w') ||
-        this.keys.has('s') ||
-        this.keys.has('a') ||
-        this.keys.has('d') ||
-        this.keys.has('arrowup') ||
-        this.keys.has('arrowdown') ||
-        this.keys.has('arrowleft') ||
-        this.keys.has('arrowright') ||
+        this.keys.has('KeyW') ||
+        this.keys.has('KeyS') ||
+        this.keys.has('KeyA') ||
+        this.keys.has('KeyD') ||
+        this.keys.has('ArrowUp') ||
+        this.keys.has('ArrowDown') ||
+        this.keys.has('ArrowLeft') ||
+        this.keys.has('ArrowRight') ||
         this.virtualInput.up ||
         this.virtualInput.down ||
         this.virtualInput.left ||
@@ -2523,45 +2683,63 @@ export class MeoVsChoGameEngine {
 
   private handleKeyDown(e: KeyboardEvent) {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    const k = e.key.toLowerCase();
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    const code = e.code;
 
-    if (k === 'escape' || k === 'p') {
-      if (this.phase === 'playing' || this.phase === 'paused') {
+    if (code === 'Escape' || code === 'KeyP') {
+      if (!e.repeat && (this.phase === 'playing' || this.phase === 'paused')) {
         this.togglePause();
       }
       return;
     }
 
-    if (k === 'r' && (this.phase === 'playing' || this.phase === 'gameover' || this.phase === 'victory')) {
+    if (code === 'KeyR' && !e.repeat && (this.phase === 'playing' || this.phase === 'gameover' || this.phase === 'victory')) {
       this.startGame(this.config);
       return;
     }
 
     if (this.phase !== 'playing') return;
 
-    this.keys.add(k);
-    if (k === ' ') {
+    // Only track physical movement codes so Shift/Vietnamese IME can never leave a key stuck
+    if (
+      code === 'KeyW' ||
+      code === 'KeyS' ||
+      code === 'KeyA' ||
+      code === 'KeyD' ||
+      code === 'ArrowUp' ||
+      code === 'ArrowDown' ||
+      code === 'ArrowLeft' ||
+      code === 'ArrowRight'
+    ) {
+      this.keys.add(code);
+      if (code.startsWith('Arrow')) e.preventDefault();
+      return;
+    }
+
+    if (e.repeat) return;
+
+    if (code === 'Space') {
       e.preventDefault();
       this.triggerJump();
-    } else if (k === 'v') {
+    } else if (code === 'KeyV') {
       this.toggleCameraView();
-    } else if (k === 'g') {
+    } else if (code === 'KeyG') {
       this.triggerFire();
-    } else if (k === 'f' || k === 'j') {
+    } else if (code === 'KeyF' || code === 'KeyJ') {
       this.triggerClaw();
-    } else if (k === 'e' || k === 'k') {
+    } else if (code === 'KeyE' || code === 'KeyK') {
       this.triggerYarn();
-    } else if (k === 'shift' || k === 'l') {
+    } else if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyL') {
       this.triggerDash();
-    } else if (k === 'c' || k === 'i') {
+    } else if (code === 'KeyC' || code === 'KeyI') {
       this.triggerSummon();
-    } else if (k === 'q' || k === 'u') {
+    } else if (code === 'KeyQ' || code === 'KeyU') {
       this.triggerTransform();
     }
   }
 
   private handleKeyUp(e: KeyboardEvent) {
-    this.keys.delete(e.key.toLowerCase());
+    this.keys.delete(e.code);
   }
 
   private handlePointerDown(e: PointerEvent) {
@@ -2575,10 +2753,18 @@ export class MeoVsChoGameEngine {
       return;
     }
 
+    if (!this.pointerLocked) {
+      this.requestPointerLock();
+    }
+
     if (e.button === 0) {
       this.triggerFire();
     } else if (e.button === 2) {
-      this.triggerYarn();
+      e.preventDefault();
+      this.triggerTransform();
+    } else if (e.button === 1) {
+      e.preventDefault();
+      this.triggerSummon();
     }
   }
 
@@ -2680,6 +2866,9 @@ export class MeoVsChoGameEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    if (this.composer) {
+      this.composer.setSize(width, height);
+    }
   }
 
   private afterDraw(cb: () => void) {
@@ -2764,7 +2953,11 @@ export class MeoVsChoGameEngine {
     _v1.set(0, 0, 0);
     _v2.set(0, 0, 0);
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.useComposer && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     if (this.isSoftwareGl) {
       this.afterDraw(this.tick);
@@ -2783,21 +2976,28 @@ export class MeoVsChoGameEngine {
     window.removeEventListener('resize', this.onResizeBound);
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
-    window.removeEventListener('blur', this.onPointerLeaveBound);
+    window.removeEventListener('blur', this.onWindowBlurBound);
+    document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
     document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
     document.removeEventListener('pointerleave', this.onPointerLeaveBound);
     window.removeEventListener('pointermove', this.onPointerMoveBound);
     window.removeEventListener('pointerup', this.onPointerUpBound);
+    window.removeEventListener('pointercancel', this.onPointerUpBound);
 
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.onPointerDownBound);
+    dom.removeEventListener('mousedown', this.onMouseDownMiddleGuardBound);
+    dom.removeEventListener('auxclick', this.onAuxClickBound);
     dom.removeEventListener('wheel', this.onWheelBound);
     dom.removeEventListener('contextmenu', this.onContextMenuBound);
     dom.removeEventListener('webglcontextlost', this.onContextLostBound);
     dom.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
 
     this.textures.dispose();
-    this.envRenderTarget.dispose();
+    this.envHandle?.dispose();
+    this.envHandle = null;
+    this.composer?.dispose();
+    this.composer = null;
     this.world.dispose();
     this.shadowGeo.dispose();
     this.shadowMat.dispose();

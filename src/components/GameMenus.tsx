@@ -8,6 +8,7 @@ import type {
   DogSkinChoice,
   GameConfig,
   GameMode,
+  GraphicsQualityId,
   HudSnapshot,
 } from '../types/game';
 
@@ -15,6 +16,7 @@ interface GameMenusProps {
   config: GameConfig;
   hud: HudSnapshot;
   onConfigChange: (next: GameConfig) => void;
+  onGraphicsQualityChange: (quality: GraphicsQualityId) => void;
   onStart: () => void;
   onResume: () => void;
   onRestart: () => void;
@@ -27,10 +29,38 @@ const MODES: { id: GameMode; title: string; desc: string }[] = [
   { id: 'classic', title: 'Bắt cá 3D', desc: 'Săn cá vàng · Né giọt nước rơi' },
 ];
 
+const GRAPHICS_QUALITIES: {
+  id: GraphicsQualityId;
+  label: string;
+  tooltip: string;
+}[] = [
+  {
+    id: 'low',
+    label: 'Low',
+    tooltip: 'Tối ưu cho máy tính phòng học cấu hình yếu (tắt bóng đổ, tắt Bloom, DPR 1.0)',
+  },
+  {
+    id: 'medium',
+    label: 'Medium',
+    tooltip: 'Cân bằng hiệu năng và hình ảnh (bóng mềm 1024, tắt Bloom)',
+  },
+  {
+    id: 'high',
+    label: 'High',
+    tooltip: 'Đồ họa sắc nét (bóng mềm 2048, Bloom nhẹ, thảm cỏ dày)',
+  },
+  {
+    id: 'cinematic',
+    label: 'Cinematic',
+    tooltip: 'Bật HDRI + Bloom điện ảnh + bóng đổ đầy đủ + 100% cỏ hoa',
+  },
+];
+
 export function GameMenus({
   config,
   hud,
   onConfigChange,
+  onGraphicsQualityChange,
   onStart,
   onResume,
   onRestart,
@@ -222,6 +252,35 @@ export function GameMenus({
                 })}
               </div>
             </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="w-18 shrink-0 text-xs font-semibold text-slate-400"
+                title="Low tối ưu cho máy tính phòng học cấu hình yếu · Cinematic bật HDRI + Bloom + bóng đầy đủ"
+              >
+                Đồ họa
+              </span>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Chất lượng đồ họa">
+                {GRAPHICS_QUALITIES.map((q) => {
+                  const active = config.graphicsQuality === q.id;
+                  return (
+                    <button
+                      key={q.id}
+                      type="button"
+                      title={q.tooltip}
+                      onClick={() => onGraphicsQualityChange(q.id)}
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'border-amber-400 bg-amber-500/15 text-amber-200'
+                          : 'border-slate-700/80 bg-[#182132] text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      {q.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           {/* Concise Controls Reference */}
@@ -233,7 +292,7 @@ export function GameMenus({
               <strong className="text-amber-300">Góc nhìn 1st/3rd:</strong> Phím V
             </div>
             <div className="mt-0.5">
-              <strong className="text-sky-300">Kỹ năng:</strong> Chuột trái / G bắn súng · Chuột phải / E ném cuộn len (choáng) · F cào móng · Shift lướt · C gọi đồng đội · Q biến hình
+              <strong className="text-sky-300">Kỹ năng:</strong> Chuột trái / G: Đánh &amp; Bắn · Chuột phải / Q: Biến hình · Chuột giữa / C: Gọi đồng đội · E: Ném len · Shift: Lướt né · Esc: Hiện chuột / Tạm dừng
             </div>
           </div>
 
@@ -259,7 +318,40 @@ export function GameMenus({
           <p className="mt-1 text-xs text-slate-400">
             Mèo nghỉ lấy hơi một chút trước khi tiếp tục trận đấu.
           </p>
-          <div className="mt-5 flex flex-col gap-2.5">
+
+          <div className="mt-4 rounded-xl border border-slate-800 bg-[#0d131f] p-2.5 text-left">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-300">
+              <span>Chất lượng đồ họa</span>
+              <span className="text-amber-300">
+                {GRAPHICS_QUALITIES.find((q) => q.id === config.graphicsQuality)?.label}
+              </span>
+            </div>
+            <div className="mt-2 grid grid-cols-4 gap-1.5" role="group" aria-label="Chất lượng đồ họa">
+              {GRAPHICS_QUALITIES.map((q) => {
+                const active = config.graphicsQuality === q.id;
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    title={q.tooltip}
+                    onClick={() => onGraphicsQualityChange(q.id)}
+                    className={`rounded-lg border px-1.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                      active
+                        ? 'border-amber-400 bg-amber-500/15 text-amber-200'
+                        : 'border-slate-700/80 bg-[#182132] text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    {q.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1.5 text-[10.5px] leading-snug text-slate-400">
+              {GRAPHICS_QUALITIES.find((q) => q.id === config.graphicsQuality)?.tooltip}
+            </p>
+          </div>
+
+          <div className="mt-4 flex flex-col gap-2.5">
             <button
               type="button"
               onClick={onResume}
