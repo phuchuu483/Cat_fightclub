@@ -65,6 +65,11 @@ export interface CharacterRig {
   auraRing: THREE.Mesh;
   superSpines: THREE.Group;
   dashRing: THREE.Mesh;
+  // Cartoon pain/hurt reaction groups
+  normalEyesGroup: THREE.Group;
+  painEyesGroup: THREE.Group;
+  painBumpGroup: THREE.Group;
+  dizzyStarsGroup: THREE.Group;
   // Mutable runtime kinematic states
   bipedalBlend: number;
   transformBlend: number;
@@ -87,6 +92,120 @@ function enableShadows(obj: THREE.Object3D) {
       child.receiveShadow = true;
     }
   });
+}
+
+function createPainFaceAndBump(
+  eyeX: number,
+  eyeY: number,
+  eyeZ: number,
+  headTopY: number,
+): {
+  painEyesGroup: THREE.Group;
+  painBumpGroup: THREE.Group;
+  dizzyStarsGroup: THREE.Group;
+} {
+  const painEyesGroup = new THREE.Group();
+  const squintMat = new THREE.MeshStandardMaterial({
+    color: 0x161214,
+    roughness: 0.35,
+    metalness: 0.08,
+  });
+  const tearMat = new THREE.MeshPhysicalMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 0.35,
+    roughness: 0.1,
+    clearcoat: 1.0,
+  });
+
+  // Crisp cartoon "> <" wincing pain eyes
+  for (const side of [-1, 1]) {
+    const eyePivot = new THREE.Group();
+    eyePivot.position.set(side * eyeX, eyeY, eyeZ + 0.055);
+    eyePivot.rotation.y = side * 0.2;
+
+    const topBar = new THREE.Mesh(new THREE.CapsuleGeometry(0.019, 0.095, 6, 8), squintMat);
+    topBar.position.set(0, 0.03, 0);
+    topBar.rotation.z = side === -1 ? Math.PI * 0.34 : -Math.PI * 0.34;
+    eyePivot.add(topBar);
+
+    const botBar = new THREE.Mesh(new THREE.CapsuleGeometry(0.019, 0.095, 6, 8), squintMat);
+    botBar.position.set(0, -0.03, 0);
+    botBar.rotation.z = side === -1 ? -Math.PI * 0.34 : Math.PI * 0.34;
+    eyePivot.add(botBar);
+
+    // Tiny comic tear bead at outer corner
+    const tear = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), tearMat);
+    tear.scale.set(0.85, 1.25, 0.85);
+    tear.position.set(side * 0.08, -0.035, 0.01);
+    eyePivot.add(tear);
+
+    painEyesGroup.add(eyePivot);
+  }
+  painEyesGroup.visible = false;
+
+  // Cartoon pink-red head bump + 3 orbiting golden 3D dizzy stars
+  const painBumpGroup = new THREE.Group();
+  painBumpGroup.position.set(0, headTopY, 0.02);
+
+  const bumpMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf43f5e,
+    emissive: 0xbe123c,
+    emissiveIntensity: 0.28,
+    roughness: 0.28,
+    clearcoat: 0.8,
+  });
+  const bump = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 14), bumpMat);
+  bump.scale.set(1.06, 1.18, 1.06);
+  bump.position.y = 0.05;
+  painBumpGroup.add(bump);
+
+  const bumpHighlight = new THREE.Mesh(
+    new THREE.SphereGeometry(0.055, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0xfda4af }),
+  );
+  bumpHighlight.position.set(0.04, 0.13, 0.07);
+  painBumpGroup.add(bumpHighlight);
+
+  const dizzyStarsGroup = new THREE.Group();
+  dizzyStarsGroup.position.y = 0.26;
+
+  const orbitRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.35, 0.009, 6, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.65,
+    }),
+  );
+  orbitRing.rotation.x = Math.PI / 2;
+  dizzyStarsGroup.add(orbitRing);
+
+  const starMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.95,
+    roughness: 0.2,
+    metalness: 0.4,
+  });
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const star = new THREE.Group();
+    star.position.set(Math.cos(a) * 0.35, Math.sin(i * 2.1) * 0.03, Math.sin(a) * 0.35);
+
+    const s1 = new THREE.Mesh(new THREE.OctahedronGeometry(0.072, 0), starMat);
+    s1.scale.set(1.1, 1.1, 0.45);
+    const s2 = new THREE.Mesh(new THREE.OctahedronGeometry(0.072, 0), starMat);
+    s2.scale.set(1.1, 1.1, 0.45);
+    s2.rotation.z = Math.PI / 4;
+    star.add(s1, s2);
+    dizzyStarsGroup.add(star);
+  }
+
+  painBumpGroup.add(dizzyStarsGroup);
+  painBumpGroup.visible = false;
+
+  return { painEyesGroup, painBumpGroup, dizzyStarsGroup };
 }
 
 function createExpressiveEye(irisMat: THREE.MeshPhysicalMaterial): THREE.Group {
@@ -515,13 +634,23 @@ export function buildCatCharacter(textures: ProceduralTexturePack): CharacterRig
     }
   }
 
-  // Big glossy expressive amber eyes
+  // Big glossy expressive amber eyes (grouped so pain "> <" eyes can swap cleanly)
+  const normalEyesGroup = new THREE.Group();
   for (const side of [-1, 1]) {
     const eye = createExpressiveEye(irisMat);
     eye.position.set(side * 0.168, 0.04, 0.335);
     eye.rotation.y = side * 0.18;
-    headGroup.add(eye);
+    normalEyesGroup.add(eye);
   }
+  headGroup.add(normalEyesGroup);
+
+  const { painEyesGroup, painBumpGroup, dizzyStarsGroup } = createPainFaceAndBump(
+    0.168,
+    0.04,
+    0.335,
+    0.38,
+  );
+  headGroup.add(painEyesGroup, painBumpGroup);
 
   // Sculpted Cat Ears (pointed with curved pink inner shell + white inner ear-fluff tufts)
   const makeCatEar = (side: number) => {
@@ -776,6 +905,10 @@ export function buildCatCharacter(textures: ProceduralTexturePack): CharacterRig
     auraRing,
     superSpines,
     dashRing,
+    normalEyesGroup,
+    painEyesGroup,
+    painBumpGroup,
+    dizzyStarsGroup,
     bipedalBlend: 1,
     transformBlend: 0,
     attackPhase: 0,
@@ -987,11 +1120,12 @@ export function buildDogCharacter(textures: ProceduralTexturePack): CharacterRig
   headGroup.add(nose);
 
   // Large glossy eyes + sculpted rounded expressive eyebrows
+  const normalEyesGroup = new THREE.Group();
   for (const side of [-1, 1]) {
     const eye = createExpressiveEye(irisMat);
     eye.position.set(side * 0.172, 0.068, 0.348);
     eye.rotation.y = side * 0.18;
-    headGroup.add(eye);
+    normalEyesGroup.add(eye);
 
     const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.11, 6, 10), bellyMat);
     brow.position.set(side * 0.17, 0.205, 0.375);
@@ -999,6 +1133,15 @@ export function buildDogCharacter(textures: ProceduralTexturePack): CharacterRig
     brow.rotation.y = side * 0.14;
     headGroup.add(brow);
   }
+  headGroup.add(normalEyesGroup);
+
+  const { painEyesGroup, painBumpGroup, dizzyStarsGroup } = createPainFaceAndBump(
+    0.172,
+    0.068,
+    0.348,
+    0.39,
+  );
+  headGroup.add(painEyesGroup, painBumpGroup);
 
   // Dual Ear Sets (Floppy vs Perky) inside earLeft/earRight pivots
   const earLeft = new THREE.Group();
@@ -1213,6 +1356,10 @@ export function buildDogCharacter(textures: ProceduralTexturePack): CharacterRig
     auraRing,
     superSpines,
     dashRing,
+    normalEyesGroup,
+    painEyesGroup,
+    painBumpGroup,
+    dizzyStarsGroup,
     bipedalBlend: 1,
     transformBlend: 0,
     attackPhase: 0,
@@ -1439,11 +1586,14 @@ export function updateCharacterAnimation(
   options: {
     bipedal: boolean;
     transformed: boolean;
-    action: CharacterActionId;
+    action: CharacterActionId | 'hurt';
     weapon: GearLoadout['weapon'];
+    hurtIntensity?: number;
   },
 ) {
   const { bipedal, transformed, action, weapon } = options;
+  const isHurt = action === 'hurt';
+  const hurtAmt = isHurt ? THREE.MathUtils.clamp(options.hurtIntensity ?? 1, 0.25, 1.2) : 0;
 
   // Smooth stance & transformation interpolation
   const targetBipedal = bipedal || weapon !== 'none' ? 1 : 0;
@@ -1571,6 +1721,44 @@ export function updateCharacterAnimation(
   }
 
   // Apply computed transforms cleanly
+  if (isHurt) {
+    // Expressive cartoon pain reaction: "> <" eyes, head bump + spinning stars, clutching paws, shudder & hop!
+    rig.normalEyesGroup.visible = false;
+    rig.painEyesGroup.visible = true;
+    rig.painBumpGroup.visible = true;
+
+    const bumpPulse = 0.92 + Math.abs(Math.sin(time * 14)) * 0.24;
+    rig.painBumpGroup.scale.setScalar(bumpPulse * (0.75 + 0.25 * hurtAmt));
+    rig.dizzyStarsGroup.rotation.y = time * 6.8;
+    rig.dizzyStarsGroup.rotation.z = Math.sin(time * 7.2) * 0.14;
+
+    const hop = Math.abs(Math.sin(time * 13.5)) * 0.16 * hurtAmt;
+    bobY += hop;
+    const squash = 0.08 * hurtAmt;
+    rig.root.scale.set(
+      baseScale * (1 + squash),
+      baseScale * (1 - squash * 0.85),
+      baseScale * (1 + squash),
+    );
+
+    torsoPitch -= 0.44 * hurtAmt;
+    headPitch -= 0.36 * hurtAmt;
+    headYaw = Math.sin(time * 46) * 0.24 * hurtAmt;
+
+    // Both front paws fly up to clutch the bumped head!
+    armLPitch = -2.15 + Math.sin(time * 32) * 0.14;
+    armRPitch = -2.15 - Math.sin(time * 32) * 0.14;
+    armLRoll = -0.48;
+    armRRoll = 0.48;
+
+    legLPitch = -0.22 * hurtAmt;
+    legRPitch = 0.22 * hurtAmt;
+  } else {
+    rig.normalEyesGroup.visible = true;
+    rig.painEyesGroup.visible = false;
+    rig.painBumpGroup.visible = false;
+  }
+
   rig.bodyPivot.position.y = bobY;
   rig.torsoGroup.rotation.x = torsoPitch;
   rig.headGroup.rotation.x = headPitch;
@@ -1584,13 +1772,24 @@ export function updateCharacterAnimation(
   rig.legLeft.rotation.x = legLPitch;
   rig.legRight.rotation.x = legRPitch;
 
-  // Expressive lively tail wag & subtle ear twitch
-  const tailSpeed = action === 'run' || action === 'dash' ? 11 : rig.kind === 'dog' ? 5.2 : 2.6;
-  const tailAmp = rig.kind === 'dog' ? 0.38 : 0.24;
-  rig.tailPivot.rotation.y = Math.sin(time * tailSpeed) * tailAmp;
-  rig.tailPivot.rotation.x = THREE.MathUtils.lerp(-0.55, 0.12, b) + Math.cos(time * tailSpeed * 0.5) * 0.08;
+  // Expressive lively tail wag & subtle ear twitch (or drooped ears & curled tail when hurt)
+  if (isHurt) {
+    rig.tailPivot.rotation.y = Math.sin(time * 28) * 0.12;
+    rig.tailPivot.rotation.x = -0.85;
+    rig.earLeft.rotation.z = 0.95;
+    rig.earRight.rotation.z = -0.95;
+    rig.earLeft.rotation.x = -0.55;
+    rig.earRight.rotation.x = -0.55;
+  } else {
+    const tailSpeed = action === 'run' || action === 'dash' ? 11 : rig.kind === 'dog' ? 5.2 : 2.6;
+    const tailAmp = rig.kind === 'dog' ? 0.38 : 0.24;
+    rig.tailPivot.rotation.y = Math.sin(time * tailSpeed) * tailAmp;
+    rig.tailPivot.rotation.x = THREE.MathUtils.lerp(-0.55, 0.12, b) + Math.cos(time * tailSpeed * 0.5) * 0.08;
 
-  const earTwitch = Math.pow(Math.max(0, Math.sin(time * 1.9 + (rig.kind === 'dog' ? 1.4 : 0))), 16) * 0.22;
-  rig.earLeft.rotation.z = (rig.kind === 'cat' ? 0.24 : 0) + earTwitch;
-  rig.earRight.rotation.z = (rig.kind === 'cat' ? -0.24 : 0) - earTwitch * 0.6;
+    const earTwitch = Math.pow(Math.max(0, Math.sin(time * 1.9 + (rig.kind === 'dog' ? 1.4 : 0))), 16) * 0.22;
+    rig.earLeft.rotation.z = (rig.kind === 'cat' ? 0.24 : 0) + earTwitch;
+    rig.earRight.rotation.z = (rig.kind === 'cat' ? -0.24 : 0) - earTwitch * 0.6;
+    rig.earLeft.rotation.x = rig.kind === 'cat' ? 0.08 : 0;
+    rig.earRight.rotation.x = rig.kind === 'cat' ? 0.08 : 0;
+  }
 }

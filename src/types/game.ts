@@ -7,11 +7,37 @@ import type {
   WeaponId,
 } from './character';
 
-export type GameMode = 'royale' | 'combat' | 'classic';
+export type GameMode = 'royale' | 'combat' | 'classic' | 'throw';
+export type GameModeId = GameMode;
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'victory' | 'gameover';
 export type DogSkinChoice = 'random' | DogSkinId;
 export type CameraViewMode = 'third' | 'first';
 export type GraphicsQualityId = 'low' | 'medium' | 'high' | 'cinematic';
+export type ThrowSkillId = 'x2' | 'power' | 'stink' | 'heal';
+export type ThrowSubMode = 'ai' | 'pvp';
+
+export interface ThrowSideSkills {
+  x2: boolean;
+  power: boolean;
+  stink: boolean;
+  heal: boolean;
+}
+
+export interface ThrowModeSnapshot {
+  catHp: number;
+  dogHp: number;
+  maxHp: number;
+  turn: 'cat' | 'dog';
+  wind: number;
+  charging: boolean;
+  chargePower: number;
+  catSkills: ThrowSideSkills;
+  dogSkills: ThrowSideSkills;
+  activeSkill: 'x2' | 'power' | 'stink' | null;
+  shotsLeft: number;
+  subMode: ThrowSubMode;
+  statusText: string;
+}
 
 export interface GameConfig {
   mode: GameMode;
@@ -21,6 +47,7 @@ export interface GameConfig {
   timeOfDay: TimeOfDayId;
   cameraView: CameraViewMode;
   graphicsQuality: GraphicsQualityId;
+  throwSubMode: ThrowSubMode;
 }
 
 export interface KillFeedItem {
@@ -73,6 +100,7 @@ export interface HudSnapshot {
   placement: number;
   drawCalls?: number;
   fps?: number;
+  throwState?: ThrowModeSnapshot | null;
 }
 
 export const WEAPON_META: Record<

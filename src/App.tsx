@@ -9,7 +9,7 @@ import { GameMenus } from './components/GameMenus';
 import { gameAudio } from './three/audio3d';
 import { MeoVsChoGameEngine } from './three/gameEngine';
 import type { TimeOfDayId } from './types/character';
-import type { GameConfig, GraphicsQualityId, HudSnapshot } from './types/game';
+import type { GameConfig, GraphicsQualityId, HudSnapshot, ThrowSkillId } from './types/game';
 
 const QUALITY_STORAGE_KEY = 'cat_fightclub_graphics_quality';
 
@@ -28,6 +28,7 @@ function loadSavedGraphicsQuality(): GraphicsQualityId {
 
 type EngineWithQuality = MeoVsChoGameEngine & {
   setGraphicsQuality?: (quality: GraphicsQualityId) => void;
+  useThrowSkill?: (side: 'cat' | 'dog', skill: ThrowSkillId) => void;
 };
 
 const INITIAL_CONFIG: GameConfig = {
@@ -38,6 +39,7 @@ const INITIAL_CONFIG: GameConfig = {
   timeOfDay: 'day',
   cameraView: 'third',
   graphicsQuality: loadSavedGraphicsQuality(),
+  throwSubMode: 'ai',
 };
 
 const INITIAL_HUD: HudSnapshot = {
@@ -190,6 +192,9 @@ export default function App() {
           onTransform={() => engineRef.current?.triggerTransform()}
           onJump={() => engineRef.current?.triggerJump()}
           onVirtualMove={(dir, active) => engineRef.current?.setVirtualInput(dir, active)}
+          onUseThrowSkill={(side, skill) =>
+            (engineRef.current as EngineWithQuality | null)?.useThrowSkill?.(side, skill)
+          }
         />
       )}
 
@@ -201,15 +206,15 @@ export default function App() {
         onGraphicsQualityChange={handleGraphicsQualityChange}
         onStart={() => {
           engineRef.current?.startGame(config);
-          engineRef.current?.requestPointerLock();
+          if (config.mode !== 'throw') engineRef.current?.requestPointerLock();
         }}
         onResume={() => {
           engineRef.current?.togglePause();
-          engineRef.current?.requestPointerLock();
+          if (config.mode !== 'throw') engineRef.current?.requestPointerLock();
         }}
         onRestart={() => {
           engineRef.current?.startGame(config);
-          engineRef.current?.requestPointerLock();
+          if (config.mode !== 'throw') engineRef.current?.requestPointerLock();
         }}
         onReturnMenu={() => engineRef.current?.returnToMenu()}
       />

@@ -25,6 +25,7 @@ interface GameMenusProps {
 
 const MODES: { id: GameMode; title: string; desc: string }[] = [
   { id: 'royale', title: 'Battle Royale 3D', desc: '8 đấu sĩ · Vòng bo · Nhặt hòm đồ' },
+  { id: 'throw', title: '🎯 Chọi nhau', desc: 'Ném qua tường • Gió • 4 skill' },
   { id: 'combat', title: 'Đấu Đợt', desc: 'Chó AI & Sói Boss theo từng đợt' },
   { id: 'classic', title: 'Bắt cá 3D', desc: 'Săn cá vàng · Né giọt nước rơi' },
 ];
@@ -82,7 +83,7 @@ export function GameMenus({
           </div>
 
           {/* Mode Selection */}
-          <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {MODES.map((m) => {
               const active = config.mode === m.id;
               return (
@@ -90,18 +91,53 @@ export function GameMenus({
                   key={m.id}
                   type="button"
                   onClick={() => onConfigChange({ ...config, mode: m.id })}
-                  className={`flex flex-col items-start rounded-xl border p-3 text-left transition-colors ${
+                  className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition-colors ${
                     active
                       ? 'border-amber-400 bg-amber-500/15 text-amber-100'
                       : 'border-slate-700/80 bg-[#182132] text-slate-200 hover:border-slate-500'
                   }`}
                 >
-                  <span className="text-sm font-bold">{m.title}</span>
-                  <span className="mt-0.5 text-[11px] text-slate-400">{m.desc}</span>
+                  <span className="text-xs font-bold sm:text-sm">{m.title}</span>
+                  <span className="mt-0.5 text-[10.5px] text-slate-400">{m.desc}</span>
                 </button>
               );
             })}
           </div>
+
+          {config.mode === 'throw' && (
+            <div className="mt-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-amber-200">Chế độ Chọi nhau:</span>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Chế độ Chọi nhau">
+                  <button
+                    type="button"
+                    onClick={() => onConfigChange({ ...config, throwSubMode: 'ai' })}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      config.throwSubMode === 'ai'
+                        ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                        : 'border-slate-700 bg-[#182132] text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    🤖 1 Người (vs Máy)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onConfigChange({ ...config, throwSubMode: 'pvp' })}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      config.throwSubMode === 'pvp'
+                        ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                        : 'border-slate-700 bg-[#182132] text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    👥 2 Người (Chung máy)
+                  </button>
+                </div>
+              </div>
+              <p className="mt-1.5 text-[11px] text-amber-100/90">
+                Giữ Chuột trái (hoặc Space) nạp lực rồi thả • x2 tự ném 2 phát cùng lực • ⚡ siêu lực • 🎯 tự ngắm chuẩn • 🩹 hồi máu
+              </p>
+            </div>
+          )}
 
           {/* Cat Breed */}
           <div className="mt-4 grid grid-cols-3 gap-2">
@@ -389,12 +425,20 @@ export function GameMenus({
             ? isVictory
               ? 'TOP 1 · CHIẾN THẮNG TUYỆT ĐỐI'
               : `HẠNG #${hud.placement} / ${hud.totalFighters}`
-            : hud.mode === 'combat'
-              ? `ĐẠT ĐỢT ${hud.wave}`
-              : 'CHẾ ĐỘ BẮT CÁ 3D'}
+            : hud.mode === 'throw'
+              ? '🎯 CHẾ ĐỘ CHỌI NHAU 3D'
+              : hud.mode === 'combat'
+                ? `ĐẠT ĐỢT ${hud.wave}`
+                : 'CHẾ ĐỘ BẮT CÁ 3D'}
         </p>
         <h2 className="mt-1 text-2xl font-extrabold text-white">
-          {isVictory ? 'Mèo giành chiến thắng!' : 'Mèo hết sức rồi!'}
+          {hud.mode === 'throw'
+            ? isVictory
+              ? '🏆 Mèo thắng Chọi nhau!'
+              : '🐕 Chó thắng Chọi nhau!'
+            : isVictory
+              ? 'Mèo giành chiến thắng!'
+              : 'Mèo hết sức rồi!'}
         </h2>
 
         <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-slate-800 bg-[#0d131f] p-3 tabular-nums">

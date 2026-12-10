@@ -18,6 +18,9 @@ import {
   type GraphicsQualityId,
   type HudSnapshot,
   type KillFeedItem,
+  type ThrowModeSnapshot,
+  type ThrowSideSkills,
+  type ThrowSkillId,
 } from '../types/game';
 import { gameAudio } from './audio3d';
 import {
@@ -34,6 +37,12 @@ import {
 } from './cinematicLighting';
 import { createLootCrateMesh, createWeaponRig, type WeaponRig } from './gear3d';
 import { createProceduralTexturePack, type ProceduralTexturePack } from './textures';
+import {
+  buildThrowArena3d,
+  createThrowProjectileMesh,
+  THROW_STAGE,
+  type ThrowArenaController,
+} from './throwArena3d';
 import {
   buildBattleRoyaleWorld,
   HOUSE_COLLIDERS,
@@ -94,6 +103,7 @@ interface EnemyDog {
   strafeDir: number;
   stateLabel: string;
   hitFlash: number;
+  hurtTimer: number;
   alive: boolean;
 }
 
@@ -154,6 +164,26 @@ interface BurstEffect {
   maxScale: number;
 }
 
+interface ThrowProjectileState {
+  mesh: THREE.Group;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  owner: 'cat' | 'dog';
+  kind: 'can' | 'bone' | 'stink';
+  isPower: boolean;
+  isAutoAim: boolean;
+  trailTimer: number;
+}
+
+interface ThrowFloatingText {
+  sprite: THREE.Sprite;
+  age: number;
+  maxAge: number;
+  vy: number;
+}
+
 export class MeoVsChoGameEngine {
   private container: HTMLElement;
   private minimapCanvas: HTMLCanvasElement | null = null;
@@ -168,6 +198,45 @@ export class MeoVsChoGameEngine {
   private useComposer = false;
   private graphicsQuality: GraphicsQualityId = 'high';
   private world: WorldController;
+  private throwArena: ThrowArenaController;
+
+  // Throw Mode ("Chọi nhau" — Fleabag vs Mutt 3D) state
+  private throwDogRig: CharacterRig | null = null;
+  private throwDogShadow: THREE.Mesh | null = null;
+  private throwDogHitFlash = 0;
+  private throwCatHitFlash = 0;
+  private throwDogHurtTimer = 0;
+  private throwCatHurtTimer = 0;
+  private throwDogRecoil = 0;
+  private throwCatRecoil = 0;
+  private throwDogHopY = 0;
+  private throwDogHopVel = 0;
+  private throwCatHopY = 0;
+  private throwCatHopVel = 0;
+  private throwDogAnimTimer = 0;
+  private throwCatAnimTimer = 0;
+  private throwCatHp = 100;
+  private throwDogHp = 100;
+  private readonly throwMaxHp = 100;
+  private throwTurn: 'cat' | 'dog' = 'cat';
+  private throwWind = 0;
+  private throwCharging = false;
+  private throwChargePower = 0;
+  private throwChargeDir = 1;
+  private throwChargeSource: 'mouse' | 'space' | null = null;
+  private throwCatSkills: ThrowSideSkills = { x2: true, power: true, stink: true, heal: true };
+  private throwDogSkills: ThrowSideSkills = { x2: true, power: true, stink: true, heal: true };
+  private throwActiveSkill: 'x2' | 'power' | 'stink' | null = null;
+  private throwShotsLeft = 1;
+  private throwStatusText = '';
+  private throwProjectile: ThrowProjectileState | null = null;
+  private throwFloatingTexts: ThrowFloatingText[] = [];
+  private throwTurnDelay = 0;
+  private throwPendingAutoPower: number | null = null;
+  private throwAutoSecondDelay = 0;
+  private throwAiPhase: 'idle' | 'thinking' | 'charging' = 'idle';
+  private throwAiTimer = 0;
+  private throwAiTargetPower = 0.55;
 
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
@@ -189,6 +258,7 @@ export class MeoVsChoGameEngine {
   private weaponAmmo = 0;
   private dashTimer = 0;
   private invulnTimer = 0;
+  private playerHurtTimer = 0;
   private attackAnimTimer = 0;
   private fireCd = 0;
   private clawCd = 0;
@@ -360,6 +430,8 @@ export class MeoVsChoGameEngine {
     this.setupLighting();
     this.world = buildBattleRoyaleWorld();
     this.scene.add(this.world.root);
+    this.throwArena = buildThrowArena3d();
+    this.scene.add(this.throwArena.group);
     this.scene.add(this.dynamicGroup);
 
     // Build Player Cat & First-Person Viewmodel
@@ -604,6 +676,10 @@ export class MeoVsChoGameEngine {
     this.isDraggingOrbit = false;
     this.hasLastPointer = false;
     this.edgeTurnDir = 0;
+    if (this.throwChargeSource) {
+      this.throwCharging = false;
+      this.throwChargeSource = null;
+    }
   }
 
   private handlePointerLockChange() {
@@ -795,6 +871,7 @@ export class MeoVsChoGameEngine {
     for (const b of this.bursts) {
       this.dynamicGroup.remove(b.mesh);
     }
+    this.clearThrowEntities();
     this.enemies = [];
     this.allies = [];
     this.projectiles = [];
@@ -808,7 +885,10 @@ export class MeoVsChoGameEngine {
     this.clearDynamicEntities();
     this.phase = 'menu';
     this.releasePointerLock();
+    this.world.root.visible = true;
+    this.throwArena.group.visible = false;
     this.playerRig.root.visible = true;
+    this.playerShadow.visible = true;
     this.fpRig.visible = false;
     this.camera.fov = 48;
     this.camera.updateProjectionMatrix();
@@ -871,6 +951,7 @@ export class MeoVsChoGameEngine {
     this.weaponAmmo = 0;
     this.dashTimer = 0;
     this.invulnTimer = 1.2;
+    this.playerHurtTimer = 0;
     this.attackAnimTimer = 0;
     this.fireCd = 0;
     this.clawCd = 0;
@@ -899,6 +980,20 @@ export class MeoVsChoGameEngine {
     );
     this.syncFpAppearance();
     this.setTimeOfDay(cfg.timeOfDay);
+
+    if (cfg.mode === 'throw') {
+      this.world.root.visible = false;
+      this.world.setStormVisible(false);
+      this.throwArena.group.visible = true;
+      this.totalFighters = 0;
+      this.exitPointerLock();
+      this.initThrowMode(cfg);
+      this.emitHud();
+      return;
+    }
+
+    this.world.root.visible = true;
+    this.throwArena.group.visible = false;
     this.setCameraView(cfg.cameraView, false);
     this.requestPointerLock();
 
@@ -976,7 +1071,11 @@ export class MeoVsChoGameEngine {
     } else if (this.phase === 'paused') {
       this.phase = 'playing';
       this.clearInputs();
-      this.requestPointerLock();
+      if (this.config.mode === 'throw') {
+        this.exitPointerLock();
+      } else {
+        this.requestPointerLock();
+      }
       this.clock.getDelta();
       this.emitHud();
     }
@@ -1040,6 +1139,7 @@ export class MeoVsChoGameEngine {
       strafeDir: Math.random() > 0.5 ? 1 : -1,
       stateLabel: 'Đang tuần tra',
       hitFlash: 0,
+      hurtTimer: 0,
       alive: true,
     });
   }
@@ -1623,6 +1723,7 @@ export class MeoVsChoGameEngine {
     const dmg = enemy.gear.helmet ? rawDamage * 0.78 : rawDamage;
     enemy.hp = Math.max(0, enemy.hp - dmg);
     enemy.hitFlash = 0.16;
+    enemy.hurtTimer = 0.45;
     gameAudio.hit();
 
     if (isPlayerAttacker) {
@@ -1674,6 +1775,7 @@ export class MeoVsChoGameEngine {
     if (dmg > 0) {
       this.playerHp = Math.max(0, this.playerHp - dmg);
       this.invulnTimer = sourceLabel === 'Vòng Bo' ? 0.55 : 0.7;
+      this.playerHurtTimer = 0.45;
       this.camShake = Math.max(this.camShake, 0.26);
       gameAudio.hurt();
       gameAudio.catMeow('hurt');
@@ -1848,21 +1950,25 @@ export class MeoVsChoGameEngine {
     this.playerRig.root.rotation.y = this.playerYaw;
     this.playerShadow.position.set(this.playerPos.x, groundY + 0.05, this.playerPos.z);
 
+    this.playerHurtTimer = Math.max(0, this.playerHurtTimer - dt);
     if (this.cameraView === 'third') {
-      const animAction: CharacterActionId =
-        this.dashTimer > 0
-          ? 'dash'
-          : this.attackAnimTimer > 0
-            ? 'attack'
-            : moving
-              ? 'run'
-              : 'idle';
+      const animAction: CharacterActionId | 'hurt' =
+        this.playerHurtTimer > 0
+          ? 'hurt'
+          : this.dashTimer > 0
+            ? 'dash'
+            : this.attackAnimTimer > 0
+              ? 'attack'
+              : moving
+                ? 'run'
+                : 'idle';
 
       updateCharacterAnimation(this.playerRig, this.elapsed, dt, {
         bipedal: true,
         transformed: this.transformActive,
         action: animAction,
         weapon: this.playerGear.weapon,
+        hurtIntensity: Math.min(1, this.playerHurtTimer / 0.35),
       });
     }
   }
@@ -1873,6 +1979,7 @@ export class MeoVsChoGameEngine {
 
       e.attackCd = Math.max(0, e.attackCd - dt);
       e.attackAnimTimer = Math.max(0, e.attackAnimTimer - dt);
+      e.hurtTimer = Math.max(0, e.hurtTimer - dt);
 
       if (e.hitFlash > 0) {
         e.hitFlash -= dt;
@@ -2020,13 +2127,14 @@ export class MeoVsChoGameEngine {
       e.rig.root.rotation.y = e.yaw;
       e.shadow.position.set(e.pos.x, e.pos.y + 0.05, e.pos.z);
 
-      const action: CharacterActionId =
-        e.attackAnimTimer > 0 ? 'attack' : moving ? 'run' : 'idle';
+      const action: CharacterActionId | 'hurt' =
+        e.hurtTimer > 0 ? 'hurt' : e.attackAnimTimer > 0 ? 'attack' : moving ? 'run' : 'idle';
       updateCharacterAnimation(e.rig, this.elapsed + e.id * 0.4, dt, {
         bipedal: e.gear.weapon !== 'none' || e.isBoss,
         transformed: e.transformed,
         action,
         weapon: e.gear.weapon,
+        hurtIntensity: Math.min(1, e.hurtTimer / 0.35),
       });
     }
   }
@@ -2382,6 +2490,18 @@ export class MeoVsChoGameEngine {
       this.camYaw += this.edgeTurnDir * 2.1 * dt;
     }
 
+    if (this.config.mode === 'throw') {
+      this.fpRig.visible = false;
+      this.camera.position.set(0, 4.9, 17.8);
+      if (this.camShake > 0.005) {
+        this.camera.position.x += (Math.random() - 0.5) * this.camShake;
+        this.camera.position.y += (Math.random() - 0.5) * this.camShake;
+        this.camShake = Math.max(0, this.camShake - dt * 1.4);
+      }
+      this.camera.lookAt(0, 3.2, 0);
+      return;
+    }
+
     if (this.cameraView === 'first' && this.phase === 'playing') {
       const eyeHeight = this.transformActive ? 1.85 : 1.52;
       const isMoving =
@@ -2636,6 +2756,749 @@ export class MeoVsChoGameEngine {
     };
   }
 
+  // --- "Chọi nhau" (Fleabag vs Mutt 3D) Mode ---
+
+  private clearThrowEntities() {
+    if (this.throwDogRig) {
+      this.dynamicGroup.remove(this.throwDogRig.root);
+      this.throwDogRig = null;
+    }
+    if (this.throwDogShadow) {
+      this.dynamicGroup.remove(this.throwDogShadow);
+      this.throwDogShadow = null;
+    }
+    if (this.throwProjectile) {
+      this.dynamicGroup.remove(this.throwProjectile.mesh);
+      this.throwProjectile = null;
+    }
+    for (const ft of this.throwFloatingTexts) {
+      this.dynamicGroup.remove(ft.sprite);
+      (ft.sprite.material as THREE.SpriteMaterial).map?.dispose();
+      ft.sprite.material.dispose();
+    }
+    this.throwFloatingTexts = [];
+    this.throwCharging = false;
+    this.throwChargePower = 0;
+    this.throwChargeDir = 1;
+    this.throwChargeSource = null;
+    this.throwAiPhase = 'idle';
+    this.throwAiTimer = 0;
+    this.throwTurnDelay = 0;
+    this.throwPendingAutoPower = null;
+    this.throwAutoSecondDelay = 0;
+  }
+
+  private rollThrowWind(): number {
+    // Wind in [-1.0, 1.0], quantized to 2 decimals
+    return Math.round((Math.random() * 2 - 1) * 100) / 100;
+  }
+
+  private initThrowMode(cfg: GameConfig) {
+    this.clearThrowEntities();
+
+    this.cameraView = 'third';
+    this.fpRig.visible = false;
+    this.playerRig.root.visible = true;
+    this.playerShadow.visible = true;
+    this.camera.fov = 46;
+    this.camera.updateProjectionMatrix();
+
+    // Place Cat on left wooden crate facing +X
+    this.playerPos.set(THROW_STAGE.catX, THROW_STAGE.catY, 0);
+    this.playerYaw = Math.PI / 2;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerYaw;
+    this.playerShadow.position.set(THROW_STAGE.catX, THROW_STAGE.catY + 0.04, 0);
+
+    // Build single opponent Dog on right backyard facing -X
+    const dogSkin: DogSkinId = cfg.dogSkin === 'random' ? 'classic' : cfg.dogSkin;
+    const dogRig = buildDogCharacter(this.textures);
+    applyDogAppearance(
+      dogRig,
+      dogSkin,
+      { weapon: 'none', armor: false, boots: false, helmet: false },
+      this.textures,
+    );
+    dogRig.root.position.set(THROW_STAGE.dogX, THROW_STAGE.dogY, 0);
+    dogRig.root.rotation.y = -Math.PI / 2;
+
+    const dogShadow = new THREE.Mesh(this.shadowGeo, this.shadowMat);
+    dogShadow.rotation.x = -Math.PI / 2;
+    dogShadow.position.set(THROW_STAGE.dogX, THROW_STAGE.dogY + 0.04, 0);
+
+    this.dynamicGroup.add(dogRig.root, dogShadow);
+    this.throwDogRig = dogRig;
+    this.throwDogShadow = dogShadow;
+    this.throwDogHitFlash = 0;
+    this.throwCatHitFlash = 0;
+    this.throwDogHurtTimer = 0;
+    this.throwCatHurtTimer = 0;
+    this.throwDogRecoil = 0;
+    this.throwCatRecoil = 0;
+    this.throwDogHopY = 0;
+    this.throwDogHopVel = 0;
+    this.throwCatHopY = 0;
+    this.throwCatHopVel = 0;
+    this.throwDogAnimTimer = 0;
+    this.throwCatAnimTimer = 0;
+
+    this.throwCatHp = this.throwMaxHp;
+    this.throwDogHp = this.throwMaxHp;
+    this.throwTurn = 'cat';
+    this.throwWind = this.rollThrowWind();
+    this.throwCatSkills = { x2: true, power: true, stink: true, heal: true };
+    this.throwDogSkills = { x2: true, power: true, stink: true, heal: true };
+    this.throwActiveSkill = null;
+    this.throwShotsLeft = 1;
+    this.throwTurnDelay = 0;
+    this.throwAiPhase = 'idle';
+    this.throwStatusText = '🐱 Lượt của Mèo — Giữ Chuột trái hoặc Space để ném!';
+
+    // Frame side-view stage immediately
+    this.camera.position.set(0, 4.9, 17.8);
+    this.camera.lookAt(0, 3.2, 0);
+
+    this.showToast(
+      cfg.throwSubMode === 'pvp'
+        ? '🎯 Chọi nhau 2 Người! Mèo ném trước — Canh gió WIND!'
+        : '🎯 Chọi nhau 3D! Giữ Chuột trái nạp lực ném qua tường!',
+      3.0,
+    );
+  }
+
+  private canHumanThrowNow(): boolean {
+    if (this.phase !== 'playing' || this.config.mode !== 'throw') return false;
+    if (this.throwProjectile || this.throwTurnDelay > 0 || this.throwPendingAutoPower !== null) return false;
+    return this.throwTurn === 'cat' || this.config.throwSubMode === 'pvp';
+  }
+
+  public useThrowSkill(side: 'cat' | 'dog', skill: ThrowSkillId) {
+    if (this.phase !== 'playing' || this.config.mode !== 'throw') return;
+    if (this.throwProjectile || this.throwTurnDelay > 0 || this.throwCharging) return;
+    if (side !== this.throwTurn) return;
+    if (side === 'dog' && this.config.throwSubMode === 'ai') return;
+    this.activateThrowSkill(side, skill);
+  }
+
+  private activateThrowSkill(side: 'cat' | 'dog', skill: ThrowSkillId) {
+    const skills = side === 'cat' ? this.throwCatSkills : this.throwDogSkills;
+    if (!skills[skill]) return;
+    skills[skill] = false;
+
+    const actorX = side === 'cat' ? THROW_STAGE.catX : THROW_STAGE.dogX;
+    const actorY = side === 'cat' ? THROW_STAGE.catY + 1.0 : THROW_STAGE.dogY + 1.0;
+
+    if (skill === 'heal') {
+      if (side === 'cat') {
+        this.throwCatHp = Math.min(this.throwMaxHp, this.throwCatHp + 25);
+        gameAudio.catMeow('happy', 1.12);
+      } else {
+        this.throwDogHp = Math.min(this.throwMaxHp, this.throwDogHp + 25);
+        gameAudio.dogBark(false, false);
+      }
+      gameAudio.pickup();
+      this.spawnBurst(new THREE.Vector3(actorX, actorY, 0), 0x22c55e, 2.2, 0.38);
+      this.spawnThrowFloatingText(actorX, actorY + 1.1, '🩹 +25 HP', '#4ade80');
+      this.throwStatusText =
+        side === 'cat'
+          ? '🩹 Mèo hồi +25 HP! Tiếp tục nạp lực ném!'
+          : '🩹 Chó hồi +25 HP! Tiếp tục lượt ném!';
+    } else if (skill === 'x2') {
+      this.throwShotsLeft = 2;
+      this.throwActiveSkill = 'x2';
+      gameAudio.pickup();
+      this.spawnBurst(new THREE.Vector3(actorX, actorY, 0), 0x38bdf8, 1.8, 0.3);
+      this.spawnThrowFloatingText(actorX, actorY + 1.1, 'x2 TỰ NÉM ĐÔI!', '#38bdf8');
+      this.throwStatusText =
+        side === 'cat'
+          ? '✌️ Mèo bật Ném x2! Phát 2 sẽ tự động ném cùng lực phát 1!'
+          : '✌️ Chó bật Ném x2!';
+    } else if (skill === 'power') {
+      this.throwActiveSkill = 'power';
+      gameAudio.transform();
+      this.spawnBurst(new THREE.Vector3(actorX, actorY, 0), 0xfacc15, 2.2, 0.35);
+      this.spawnThrowFloatingText(actorX, actorY + 1.1, '⚡ SIÊU LỰC!', '#facc15');
+      this.throwStatusText =
+        side === 'cat' ? '⚡ Mèo nạp Siêu Lực! Phát ném tiếp theo cực mạnh!' : '⚡ Chó nạp Siêu Lực!';
+    } else if (skill === 'stink') {
+      this.throwActiveSkill = 'stink';
+      gameAudio.pickup();
+      this.spawnBurst(new THREE.Vector3(actorX, actorY, 0), 0x22d3ee, 2.1, 0.35);
+      this.spawnThrowFloatingText(actorX, actorY + 1.1, '🎯 TỰ NGẮM 100%!', '#22d3ee');
+      this.throwStatusText =
+        side === 'cat'
+          ? '🎯 Đã bật Tự Động Ngắm Chuẩn — bấm ném là trúng 100%!'
+          : '🎯 Chó bật Tự Động Ngắm Chuẩn!';
+    }
+
+    this.emitHud();
+  }
+
+  private solveExactAutoAimVelocity(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+  ): { vx: number; vy: number } {
+    const ax = this.throwWind * 5.8;
+    const g = 18.5;
+    // Try flight times that comfortably clear the center wall (wallTopY = 4.5) and land dead-center
+    for (const T of [1.65, 1.85, 2.05]) {
+      const vx = (toX - fromX - 0.5 * ax * T * T) / T;
+      const vy = (toY - fromY + 0.5 * g * T * T) / T;
+      // Check wall clearance at x = THROW_STAGE.wallX by quick simulation
+      let x = fromX;
+      let y = fromY;
+      let curVx = vx;
+      let curVy = vy;
+      let cleared = true;
+      const step = 0.016;
+      for (let t = 0; t < T; t += step) {
+        curVx += ax * step;
+        curVy -= g * step;
+        x += curVx * step;
+        y += curVy * step;
+        if (Math.abs(x - THROW_STAGE.wallX) < THROW_STAGE.wallHalfW + 0.45 && y < THROW_STAGE.wallTopY + 0.35) {
+          cleared = false;
+          break;
+        }
+      }
+      if (cleared) return { vx, vy };
+    }
+    const T = 2.15;
+    return {
+      vx: (toX - fromX - 0.5 * ax * T * T) / T,
+      vy: (toY - fromY + 0.5 * g * T * T) / T,
+    };
+  }
+
+  private releaseThrowShot() {
+    if (!this.throwCharging) return;
+    const power = Math.max(0.08, this.throwChargePower);
+    this.throwCharging = false;
+    this.throwChargeSource = null;
+    if (this.throwShotsLeft === 2) {
+      this.throwPendingAutoPower = power;
+    }
+    this.launchThrowProjectile(this.throwTurn, power);
+    this.emitHud();
+  }
+
+  private launchThrowProjectile(owner: 'cat' | 'dog', power: number) {
+    const isPower = this.throwActiveSkill === 'power';
+    const isAutoAim = this.throwActiveSkill === 'stink';
+    const kind: 'can' | 'bone' | 'stink' = owner === 'cat' ? 'can' : 'bone';
+
+    const launchAngle = (52 * Math.PI) / 180;
+    const speed = 8.5 + power * 16.5;
+    const dirX = owner === 'cat' ? 1 : -1;
+    const startX = owner === 'cat' ? THROW_STAGE.catX + 0.65 : THROW_STAGE.dogX - 0.65;
+    const startY = owner === 'cat' ? THROW_STAGE.catY + 1.25 : THROW_STAGE.dogY + 1.15;
+    const targetX = owner === 'cat' ? THROW_STAGE.dogX : THROW_STAGE.catX;
+    const targetY = owner === 'cat' ? THROW_STAGE.dogY + 1.05 : THROW_STAGE.catY + 0.9;
+
+    const mesh = createThrowProjectileMesh(kind, isPower);
+    if (isAutoAim) {
+      const aimRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.42, 0.055, 8, 22),
+        new THREE.MeshBasicMaterial({ color: 0x22d3ee }),
+      );
+      const innerGlow = new THREE.Mesh(
+        new THREE.TorusGeometry(0.28, 0.035, 8, 18),
+        new THREE.MeshBasicMaterial({ color: 0xfacc15 }),
+      );
+      innerGlow.rotation.x = Math.PI / 2;
+      mesh.add(aimRing, innerGlow);
+      mesh.scale.setScalar(1.25);
+    }
+    mesh.position.set(startX, startY, 0);
+    this.dynamicGroup.add(mesh);
+
+    let vx = dirX * Math.cos(launchAngle) * speed;
+    let vy = Math.sin(launchAngle) * speed;
+    if (isAutoAim) {
+      const exact = this.solveExactAutoAimVelocity(startX, startY, targetX, targetY);
+      vx = exact.vx;
+      vy = exact.vy;
+      this.showToast('🎯 Bách phát bách trúng! Tự động canh lực & gió!', 2.4);
+    }
+
+    this.throwProjectile = {
+      mesh,
+      x: startX,
+      y: startY,
+      vx,
+      vy,
+      owner,
+      kind,
+      isPower,
+      isAutoAim,
+      trailTimer: 0,
+    };
+
+    if (owner === 'cat') {
+      this.throwCatAnimTimer = 0.35;
+      gameAudio.yarn();
+      gameAudio.catMeow('attack');
+      this.throwStatusText = isAutoAim
+        ? '🎯 Mèo tung cú ném Bách Phát Bách Trúng!'
+        : isPower
+          ? '⚡ Mèo tung cú ném Siêu Lực!'
+          : '🐱 Mèo đã ném lon cá!';
+    } else {
+      this.throwDogAnimTimer = 0.35;
+      gameAudio.yarn();
+      gameAudio.dogBark(false);
+      this.throwStatusText = isAutoAim
+        ? '🎯 Chó tung cú ném Bách Phát Bách Trúng!'
+        : isPower
+          ? '⚡ Chó tung cú ném Siêu Lực!'
+          : '🐕 Chó đã ném cục xương!';
+    }
+  }
+
+  private solveAiThrowPower(): number {
+    const launchAngle = (52 * Math.PI) / 180;
+    const cosA = Math.cos(launchAngle);
+    const sinA = Math.sin(launchAngle);
+    const ax = this.throwWind * 5.8;
+    const g = 18.5;
+    const x0 = THROW_STAGE.dogX - 0.65;
+    const y0 = THROW_STAGE.dogY + 1.15;
+    const targetX = THROW_STAGE.catX;
+    const targetY = THROW_STAGE.catY + 0.9;
+
+    let bestPower = 0.56;
+    let bestErr = Infinity;
+
+    for (let i = 0; i <= 70; i++) {
+      const p = 0.12 + (i / 70) * 0.86;
+      const speed = 8.5 + p * 16.5;
+      let x = x0;
+      let y = y0;
+      let vx = -cosA * speed;
+      let vy = sinA * speed;
+      let hitWall = false;
+      let minDist = Infinity;
+
+      const step = 0.025;
+      for (let t = 0; t < 3.5; t += step) {
+        vx += ax * step;
+        vy -= g * step;
+        x += vx * step;
+        y += vy * step;
+
+        if (Math.abs(x - THROW_STAGE.wallX) < THROW_STAGE.wallHalfW + 0.4 && y < THROW_STAGE.wallTopY + 0.2) {
+          hitWall = true;
+          break;
+        }
+        const d = Math.hypot(x - targetX, y - targetY);
+        if (d < minDist) minDist = d;
+        if (y <= 0.1 || x < -14) break;
+      }
+
+      if (!hitWall && minDist < bestErr) {
+        bestErr = minDist;
+        bestPower = p;
+      }
+    }
+
+    // Fair ±8% human-like jitter so matches are exciting & winnable
+    const jitter = 1 + (Math.random() * 2 - 1) * 0.08;
+    return THREE.MathUtils.clamp(bestPower * jitter, 0.12, 0.98);
+  }
+
+  private spawnThrowFloatingText(x: number, y: number, text: string, colorHex: string) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 96;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.font = '900 44px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeText(text, 128, 48);
+    ctx.fillStyle = colorHex;
+    ctx.fillText(text, 128, 48);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthTest: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.set(x, y, 0.6);
+    sprite.scale.set(3.2, 1.2, 1);
+    this.dynamicGroup.add(sprite);
+    this.throwFloatingTexts.push({ sprite, age: 0, maxAge: 1.15, vy: 1.8 });
+  }
+
+  private finishThrowShot(afterHit = false) {
+    if (this.throwProjectile) {
+      this.dynamicGroup.remove(this.throwProjectile.mesh);
+      this.throwProjectile = null;
+    }
+    if (this.phase !== 'playing') return;
+
+    // Clear single-shot skill buff
+    if (this.throwActiveSkill === 'power' || this.throwActiveSkill === 'stink') {
+      this.throwActiveSkill = this.throwShotsLeft > 1 ? 'x2' : null;
+    }
+
+    this.throwShotsLeft--;
+    if (this.throwShotsLeft > 0) {
+      this.throwTurnDelay = 0;
+      this.throwAutoSecondDelay = 0.42;
+      this.throwStatusText =
+        this.throwTurn === 'cat'
+          ? '🔁 Phát thứ 2 tự động (cùng lực)!'
+          : '🔁 Chó chuẩn bị phát thứ 2 tự động (cùng lực)!';
+    } else {
+      this.throwPendingAutoPower = null;
+      this.throwAutoSecondDelay = 0;
+      this.throwTurn = this.throwTurn === 'cat' ? 'dog' : 'cat';
+      this.throwShotsLeft = 1;
+      this.throwActiveSkill = null;
+      this.throwWind = this.rollThrowWind();
+      this.throwTurnDelay = afterHit ? 0.95 : 0.65;
+
+      if (this.throwTurn === 'cat') {
+        this.throwAiPhase = 'idle';
+        this.throwStatusText = '🐱 Lượt của Mèo — Giữ Chuột trái hoặc Space để ném!';
+      } else if (this.config.throwSubMode === 'pvp') {
+        this.throwAiPhase = 'idle';
+        this.throwStatusText = '🐕 Lượt của Chó (2P) — Giữ Chuột trái hoặc Space để ném!';
+      } else {
+        this.throwAiPhase = 'thinking';
+        this.throwAiTimer = 0.85;
+        this.throwStatusText = '🤖 Lượt của Chó Máy — Đang canh gió...';
+      }
+    }
+
+    this.emitHud();
+  }
+
+  private updateThrowMode(dt: number) {
+    // Update floating damage sprites
+    for (let i = this.throwFloatingTexts.length - 1; i >= 0; i--) {
+      const ft = this.throwFloatingTexts[i];
+      ft.age += dt;
+      ft.sprite.position.y += ft.vy * dt;
+      const mat = ft.sprite.material as THREE.SpriteMaterial;
+      mat.opacity = Math.max(0, 1 - ft.age / ft.maxAge);
+      if (ft.age >= ft.maxAge) {
+        this.dynamicGroup.remove(ft.sprite);
+        mat.map?.dispose();
+        mat.dispose();
+        this.throwFloatingTexts.splice(i, 1);
+      }
+    }
+
+    // Update character hit flashes, pain recoil/hop & idle/throw/hurt animations
+    this.throwCatAnimTimer = Math.max(0, this.throwCatAnimTimer - dt);
+    this.throwDogAnimTimer = Math.max(0, this.throwDogAnimTimer - dt);
+    this.throwCatHurtTimer = Math.max(0, this.throwCatHurtTimer - dt);
+    this.throwDogHurtTimer = Math.max(0, this.throwDogHurtTimer - dt);
+
+    this.throwCatRecoil = THREE.MathUtils.damp(this.throwCatRecoil, 0, 5.5, dt);
+    this.throwDogRecoil = THREE.MathUtils.damp(this.throwDogRecoil, 0, 5.5, dt);
+
+    if (this.throwCatHopY > 0 || this.throwCatHopVel > 0) {
+      this.throwCatHopVel -= 18 * dt;
+      this.throwCatHopY += this.throwCatHopVel * dt;
+      if (this.throwCatHopY <= 0) {
+        this.throwCatHopY = 0;
+        this.throwCatHopVel = 0;
+      }
+    }
+    if (this.throwDogHopY > 0 || this.throwDogHopVel > 0) {
+      this.throwDogHopVel -= 18 * dt;
+      this.throwDogHopY += this.throwDogHopVel * dt;
+      if (this.throwDogHopY <= 0) {
+        this.throwDogHopY = 0;
+        this.throwDogHopVel = 0;
+      }
+    }
+
+    if (this.throwCatHitFlash > 0) {
+      this.throwCatHitFlash = Math.max(0, this.throwCatHitFlash - dt);
+      this.playerRig.coatMat.emissive.setHex(this.throwCatHitFlash > 0 ? 0xff3366 : 0x000000);
+      this.playerRig.coatMat.emissiveIntensity = this.throwCatHitFlash > 0 ? 0.9 : 0;
+    }
+
+    const catX = THROW_STAGE.catX + this.throwCatRecoil;
+    this.playerRig.root.position.set(catX, THROW_STAGE.catY + this.throwCatHopY, 0);
+    this.playerRig.root.rotation.y = Math.PI / 2;
+    this.playerShadow.position.set(catX, THROW_STAGE.catY + 0.04, 0);
+    updateCharacterAnimation(this.playerRig, this.elapsed, dt, {
+      bipedal: true,
+      transformed: false,
+      action:
+        this.throwCatHurtTimer > 0
+          ? 'hurt'
+          : this.throwCatAnimTimer > 0
+            ? 'attack'
+            : 'idle',
+      weapon: 'none',
+      hurtIntensity: Math.min(1.15, this.throwCatHurtTimer / 0.45),
+    });
+
+    if (this.throwDogRig && this.throwDogShadow) {
+      if (this.throwDogHitFlash > 0) {
+        this.throwDogHitFlash = Math.max(0, this.throwDogHitFlash - dt);
+        this.throwDogRig.coatMat.emissive.setHex(this.throwDogHitFlash > 0 ? 0xff3366 : 0x000000);
+        this.throwDogRig.coatMat.emissiveIntensity = this.throwDogHitFlash > 0 ? 0.9 : 0;
+      }
+      const dogX = THROW_STAGE.dogX + this.throwDogRecoil;
+      this.throwDogRig.root.position.set(dogX, THROW_STAGE.dogY + this.throwDogHopY, 0);
+      this.throwDogRig.root.rotation.y = -Math.PI / 2;
+      this.throwDogShadow.position.set(dogX, THROW_STAGE.dogY + 0.04, 0);
+      updateCharacterAnimation(this.throwDogRig, this.elapsed + 0.5, dt, {
+        bipedal: true,
+        transformed: false,
+        action:
+          this.throwDogHurtTimer > 0
+            ? 'hurt'
+            : this.throwDogAnimTimer > 0
+              ? 'attack'
+              : 'idle',
+        weapon: 'none',
+        hurtIntensity: Math.min(1.15, this.throwDogHurtTimer / 0.45),
+      });
+    }
+
+    // Active projectile flight physics
+    if (this.throwProjectile) {
+      const p = this.throwProjectile;
+      p.vx += this.throwWind * 5.8 * dt;
+      p.vy -= 18.5 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.mesh.position.set(p.x, p.y, 0);
+      p.mesh.rotation.z += (p.owner === 'cat' ? -8.5 : 8.5) * dt;
+      p.mesh.rotation.x += 3.2 * dt;
+
+      // Subtle flight trail puff
+      p.trailTimer += dt;
+      if (p.trailTimer >= 0.06) {
+        p.trailTimer = 0;
+        const trailColor =
+          p.isAutoAim ? 0x22d3ee : p.isPower ? 0xfacc15 : 0xffffff;
+        this.spawnBurst(new THREE.Vector3(p.x, p.y, -0.05), trailColor, 0.42, 0.22);
+      }
+
+      // 1. Center Wall Collision
+      if (
+        Math.abs(p.x - THROW_STAGE.wallX) < THROW_STAGE.wallHalfW + 0.35 &&
+        p.y < THROW_STAGE.wallTopY
+      ) {
+        gameAudio.hit();
+        this.spawnBurst(new THREE.Vector3(p.x, p.y, 0.2), 0xe2e8f0, 1.9, 0.32);
+        this.spawnThrowFloatingText(p.x, p.y + 0.8, '🧱 Trúng tường!', '#e2e8f0');
+        this.finishThrowShot();
+        return;
+      }
+
+      // 2. Opponent Hit Detection
+      const targetX = p.owner === 'cat' ? THROW_STAGE.dogX : THROW_STAGE.catX;
+      const targetY = p.owner === 'cat' ? THROW_STAGE.dogY + 1.05 : THROW_STAGE.catY + 0.9;
+      if (Math.hypot(p.x - targetX, p.y - targetY) <= 1.45) {
+        const dmg = p.isAutoAim ? 26 : p.isPower ? 34 : 18;
+        this.camShake = Math.max(this.camShake, p.isPower || p.isAutoAim ? 0.34 : 0.22);
+        gameAudio.hit();
+
+        const burstColor =
+          p.isAutoAim ? 0x22d3ee : p.isPower ? 0xfacc15 : 0xf97316;
+        this.spawnBurst(
+          new THREE.Vector3(targetX, targetY, 0.2),
+          burstColor,
+          p.isAutoAim ? 2.9 : p.isPower ? 2.8 : 2.1,
+          0.42,
+        );
+        if (p.isAutoAim) {
+          this.spawnBurst(new THREE.Vector3(targetX, targetY + 0.5, 0.3), 0xfacc15, 2.2, 0.45);
+        }
+
+        const dmgLabel =
+          p.isAutoAim
+            ? `🎯 -${dmg}!`
+            : p.isPower
+              ? `⚡ -${dmg}!`
+              : `-${dmg}`;
+        const dmgColor =
+          p.isAutoAim ? '#22d3ee' : p.isPower ? '#facc15' : '#f87171';
+        this.spawnThrowFloatingText(targetX, targetY + 1.2, dmgLabel, dmgColor);
+
+        if (p.owner === 'cat') {
+          this.throwDogHp = Math.max(0, this.throwDogHp - dmg);
+          this.throwDogHitFlash = 0.34;
+          this.throwDogHurtTimer = p.isPower || p.isAutoAim ? 1.45 : 1.15;
+          this.throwDogRecoil = 0.65;
+          this.throwDogHopVel = 5.4;
+          this.addScore(dmg * 5);
+          gameAudio.dogWhimper(false);
+
+          if (this.throwDogHp <= 0) {
+            this.dynamicGroup.remove(p.mesh);
+            this.throwProjectile = null;
+            this.koCount++;
+            this.addScore(500);
+            this.placement = 1;
+            this.phase = 'victory';
+            this.throwStatusText = '🏆 MÈO THẮNG CHỌI NHAU!';
+            gameAudio.victory();
+            gameAudio.catMeow('victory');
+            this.showToast('🏆 MÈO THẮNG CHỌI NHAU!', 5);
+            this.emitHud();
+            return;
+          }
+        } else {
+          this.throwCatHp = Math.max(0, this.throwCatHp - dmg);
+          this.throwCatHitFlash = 0.34;
+          this.throwCatHurtTimer = p.isPower || p.isAutoAim ? 1.45 : 1.15;
+          this.throwCatRecoil = -0.65;
+          this.throwCatHopVel = 5.4;
+          gameAudio.catMeow('hurt');
+
+          if (this.throwCatHp <= 0) {
+            this.dynamicGroup.remove(p.mesh);
+            this.throwProjectile = null;
+            this.placement = 2;
+            this.phase = 'gameover';
+            const winMsg =
+              this.config.throwSubMode === 'pvp'
+                ? '🏆 CHÓ THẮNG CHỌI NHAU!'
+                : '🐕 CHÓ THẮNG CHỌI NHAU!';
+            this.throwStatusText = winMsg;
+            gameAudio.gameOver();
+            gameAudio.dogHowl(false);
+            this.showToast(winMsg, 5);
+            this.emitHud();
+            return;
+          }
+        }
+
+        this.finishThrowShot(true);
+        return;
+      }
+
+      // 3. Ground / Out-of-bounds Miss
+      if (p.y <= 0.15 || Math.abs(p.x) > 14) {
+        gameAudio.hit();
+        this.spawnBurst(
+          new THREE.Vector3(THREE.MathUtils.clamp(p.x, -13, 13), Math.max(0.25, p.y), 0.1),
+          0xd6d3d1,
+          1.4,
+          0.28,
+        );
+        this.finishThrowShot();
+        return;
+      }
+      return;
+    }
+
+    // Automatic 2nd throw for x2 skill (identical power to Shot 1!)
+    if (this.throwPendingAutoPower !== null) {
+      this.throwAutoSecondDelay -= dt;
+      if (this.throwAutoSecondDelay <= 0) {
+        const autoPower = this.throwPendingAutoPower;
+        this.throwPendingAutoPower = null;
+        this.showToast('🔁 Phát thứ 2 tự động (cùng lực)!', 2.2);
+        this.launchThrowProjectile(this.throwTurn, autoPower);
+        this.emitHud();
+      }
+      return;
+    }
+
+    // Turn transition pause
+    if (this.throwTurnDelay > 0) {
+      this.throwTurnDelay = Math.max(0, this.throwTurnDelay - dt);
+      return;
+    }
+
+    // Human charging bar (oscillates cleanly 0 -> 1 -> 0 in ~1.15s per sweep)
+    if (this.throwCharging && this.canHumanThrowNow()) {
+      this.throwChargePower += (dt / 1.15) * this.throwChargeDir;
+      if (this.throwChargePower >= 1) {
+        this.throwChargePower = 1;
+        this.throwChargeDir = -1;
+      } else if (this.throwChargePower <= 0) {
+        this.throwChargePower = 0;
+        this.throwChargeDir = 1;
+      }
+      return;
+    }
+
+    // Smart AI Dog Turn
+    if (this.throwTurn === 'dog' && this.config.throwSubMode === 'ai') {
+      if (this.throwAiPhase === 'idle') {
+        this.throwAiPhase = 'thinking';
+        this.throwAiTimer = 0.85;
+      } else if (this.throwAiPhase === 'thinking') {
+        this.throwAiTimer -= dt;
+        if (this.throwAiTimer <= 0) {
+          // Optional smart skill choice
+          if (this.throwDogHp <= 45 && this.throwDogSkills.heal) {
+            this.activateThrowSkill('dog', 'heal');
+          } else if (Math.random() < 0.3) {
+            const avail: ThrowSkillId[] = [];
+            if (this.throwDogSkills.power) avail.push('power');
+            if (this.throwDogSkills.stink) avail.push('stink');
+            if (this.throwDogSkills.x2) avail.push('x2');
+            if (avail.length > 0) {
+              const pick = avail[Math.floor(Math.random() * avail.length)];
+              this.activateThrowSkill('dog', pick);
+            }
+          }
+
+          this.throwAiTargetPower = this.solveAiThrowPower();
+          this.throwAiPhase = 'charging';
+          this.throwAiTimer = 0.6;
+          this.throwCharging = true;
+          this.throwChargePower = 0;
+          this.emitHud();
+        }
+      } else if (this.throwAiPhase === 'charging') {
+        this.throwAiTimer -= dt;
+        const progress = THREE.MathUtils.clamp(1 - this.throwAiTimer / 0.6, 0, 1);
+        this.throwChargePower = this.throwAiTargetPower * progress;
+        if (this.throwAiTimer <= 0) {
+          this.throwCharging = false;
+          this.throwAiPhase = 'idle';
+          if (this.throwShotsLeft === 2) {
+            this.throwPendingAutoPower = this.throwAiTargetPower;
+          }
+          this.launchThrowProjectile('dog', this.throwAiTargetPower);
+          this.emitHud();
+        }
+      }
+    }
+  }
+
+  private getThrowSnapshot(): ThrowModeSnapshot {
+    return {
+      catHp: Math.ceil(this.throwCatHp),
+      dogHp: Math.ceil(this.throwDogHp),
+      maxHp: this.throwMaxHp,
+      turn: this.throwTurn,
+      wind: this.throwWind,
+      charging: this.throwCharging,
+      chargePower: this.throwChargePower,
+      catSkills: { ...this.throwCatSkills },
+      dogSkills: { ...this.throwDogSkills },
+      activeSkill: this.throwActiveSkill,
+      shotsLeft: this.throwShotsLeft,
+      subMode: this.config.throwSubMode,
+      statusText: this.throwStatusText,
+    };
+  }
+
   private emitHud() {
     const aliveEnemies = this.enemies.filter((e) => e.alive).length;
     const inStorm =
@@ -2676,6 +3539,7 @@ export class MeoVsChoGameEngine {
       placement: this.placement,
       cameraView: this.cameraView,
       pointerLocked: this.pointerLocked,
+      throwState: this.config.mode === 'throw' ? this.getThrowSnapshot() : null,
     });
   }
 
@@ -2699,6 +3563,20 @@ export class MeoVsChoGameEngine {
     }
 
     if (this.phase !== 'playing') return;
+
+    if (this.config.mode === 'throw') {
+      if (code === 'Space' && !e.repeat) {
+        e.preventDefault();
+        if (this.canHumanThrowNow() && !this.throwCharging) {
+          this.throwCharging = true;
+          this.throwChargePower = 0;
+          this.throwChargeDir = 1;
+          this.throwChargeSource = 'space';
+          this.emitHud();
+        }
+      }
+      return;
+    }
 
     // Only track physical movement codes so Shift/Vietnamese IME can never leave a key stuck
     if (
@@ -2740,11 +3618,30 @@ export class MeoVsChoGameEngine {
 
   private handleKeyUp(e: KeyboardEvent) {
     this.keys.delete(e.code);
+    if (
+      this.config.mode === 'throw' &&
+      e.code === 'Space' &&
+      this.throwCharging &&
+      this.throwChargeSource === 'space'
+    ) {
+      this.releaseThrowShot();
+    }
   }
 
   private handlePointerDown(e: PointerEvent) {
     if (this.phase !== 'playing') return;
     gameAudio.unlock();
+
+    if (this.config.mode === 'throw') {
+      if (e.button === 0 && this.canHumanThrowNow() && !this.throwCharging) {
+        this.throwCharging = true;
+        this.throwChargePower = 0;
+        this.throwChargeDir = 1;
+        this.throwChargeSource = 'mouse';
+        this.emitHud();
+      }
+      return;
+    }
 
     if (e.pointerType === 'touch') {
       this.isDraggingOrbit = true;
@@ -2769,7 +3666,7 @@ export class MeoVsChoGameEngine {
   }
 
   private handlePointerMove(e: PointerEvent) {
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' || this.config.mode === 'throw') return;
 
     if (this.pointerLocked) {
       this.edgeTurnDir = 0;
@@ -2846,6 +3743,13 @@ export class MeoVsChoGameEngine {
 
   private handlePointerUp() {
     this.isDraggingOrbit = false;
+    if (
+      this.config.mode === 'throw' &&
+      this.throwCharging &&
+      this.throwChargeSource === 'mouse'
+    ) {
+      this.releaseThrowShot();
+    }
   }
 
   private handlePointerLeave() {
@@ -2855,7 +3759,7 @@ export class MeoVsChoGameEngine {
   }
 
   private handleWheel(e: WheelEvent) {
-    if (this.phase !== 'playing' || this.cameraView === 'first') return;
+    if (this.phase !== 'playing' || this.cameraView === 'first' || this.config.mode === 'throw') return;
     this.camDist = THREE.MathUtils.clamp(this.camDist + e.deltaY * 0.008, 5.5, 22);
   }
 
@@ -2904,19 +3808,26 @@ export class MeoVsChoGameEngine {
     if (this.phase === 'playing') {
       if (this.toastTimer > 0) this.toastTimer = Math.max(0, this.toastTimer - dt);
 
-      this.updatePlayer(dt);
-      this.updateEnemies(dt);
-      this.updateAllies(dt);
-      this.updateProjectiles(dt);
-      this.updateLootAndCollectibles(dt);
-      this.updateStorm(dt);
-      this.updateBursts(dt);
-      this.world.update(this.elapsed, dt);
-      this.updateCamera(dt);
-      this.drawMinimap();
+      if (this.config.mode === 'throw') {
+        this.updateThrowMode(dt);
+        this.updateBursts(dt);
+        this.throwArena.update(dt, this.elapsed);
+        this.updateCamera(dt);
+      } else {
+        this.updatePlayer(dt);
+        this.updateEnemies(dt);
+        this.updateAllies(dt);
+        this.updateProjectiles(dt);
+        this.updateLootAndCollectibles(dt);
+        this.updateStorm(dt);
+        this.updateBursts(dt);
+        this.world.update(this.elapsed, dt);
+        this.updateCamera(dt);
+        this.drawMinimap();
+      }
 
       this.hudEmitAccum += dt;
-      if (this.hudEmitAccum >= 0.09) {
+      if (this.hudEmitAccum >= (this.config.mode === 'throw' && this.throwCharging ? 0.03 : 0.09)) {
         this.hudEmitAccum = 0;
         this.emitHud();
       }
@@ -2946,7 +3857,11 @@ export class MeoVsChoGameEngine {
       this.updateCamera(dt);
     } else {
       // Paused / Victory / GameOver: gentle ambient world waves
-      this.world.update(this.elapsed, dt * 0.25);
+      if (this.config.mode === 'throw') {
+        this.throwArena.update(dt * 0.25, this.elapsed);
+      } else {
+        this.world.update(this.elapsed, dt * 0.25);
+      }
     }
 
     // Reuse scratch vectors to suppress unused var lint
@@ -2999,6 +3914,7 @@ export class MeoVsChoGameEngine {
     this.composer?.dispose();
     this.composer = null;
     this.world.dispose();
+    this.throwArena.dispose();
     this.shadowGeo.dispose();
     this.shadowMat.dispose();
 

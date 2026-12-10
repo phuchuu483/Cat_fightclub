@@ -13,7 +13,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { TimeOfDayId } from '../types/character';
-import { WEAPON_META, type HudSnapshot } from '../types/game';
+import { WEAPON_META, type HudSnapshot, type ThrowSkillId } from '../types/game';
 
 interface GameHudProps {
   hud: HudSnapshot;
@@ -35,7 +35,15 @@ interface GameHudProps {
   onTransform: () => void;
   onJump: () => void;
   onVirtualMove: (dir: 'up' | 'down' | 'left' | 'right', active: boolean) => void;
+  onUseThrowSkill: (side: 'cat' | 'dog', skill: ThrowSkillId) => void;
 }
+
+const THROW_SKILLS: { id: ThrowSkillId; icon: string; title: string }[] = [
+  { id: 'x2', icon: 'x2', title: 'Ném đôi — Tự động ném phát 2 với cùng lực phát 1' },
+  { id: 'power', icon: '⚡', title: 'Cú ném Siêu Lực to gấp 1.5x, 34 ST (1 lần/trận)' },
+  { id: 'stink', icon: '🎯', title: 'Tự động ngắm chuẩn 100% (không cần canh lực & gió)' },
+  { id: 'heal', icon: '🩹', title: 'Hồi ngay +25 HP (1 lần/trận)' },
+];
 
 function fmtCd(cd: number): string {
   return cd > 0.05 ? `${cd.toFixed(1)}s` : 'Sẵn sàng';
@@ -61,7 +69,242 @@ export function GameHud({
   onTransform,
   onJump,
   onVirtualMove,
+  onUseThrowSkill,
 }: GameHudProps) {
+  if (hud.mode === 'throw' && hud.throwState) {
+    const ts = hud.throwState;
+    const catPct = Math.max(0, Math.min(100, (ts.catHp / Math.max(1, ts.maxHp)) * 100));
+    const dogPct = Math.max(0, Math.min(100, (ts.dogHp / Math.max(1, ts.maxHp)) * 100));
+    const windStrength = Math.min(1, Math.abs(ts.wind));
+    const windDirLabel =
+      ts.wind < -0.06 ? '← Gió trái' : ts.wind > 0.06 ? 'Gió phải →' : '• Lặng gió';
+    const canCatClick = ts.turn === 'cat';
+    const canDogClick = ts.turn === 'dog' && ts.subMode === 'pvp';
+    const chargePct = Math.round(Math.max(0, Math.min(1, ts.chargePower)) * 100);
+
+    const renderSkillRow = (side: 'cat' | 'dog') => {
+      const skills = side === 'cat' ? ts.catSkills : ts.dogSkills;
+      const isTurn = ts.turn === side;
+      const clickable = side === 'cat' ? canCatClick : canDogClick;
+      return (
+        <div
+          className="pointer-events-auto flex items-center gap-1.5"
+          aria-label={side === 'cat' ? 'Kỹ năng của Mèo' : 'Kỹ năng của Chó'}
+        >
+          {THROW_SKILLS.map((sk) => {
+            const available = skills[sk.id];
+            const isActive =
+              isTurn &&
+              ((sk.id === 'x2' && ts.shotsLeft > 1) ||
+                (sk.id !== 'heal' && ts.activeSkill === sk.id));
+            return (
+              <button
+                key={sk.id}
+                type="button"
+                title={sk.title}
+                disabled={!clickable || !available}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onUseThrowSkill(side, sk.id);
+                }}
+                className={`relative flex h-10 w-10 items-center justify-center rounded-full border-2 text-sm font-extrabold shadow-lg transition-all ${
+                  isActive
+                    ? sk.id === 'stink'
+                      ? 'scale-110 border-cyan-300 bg-emerald-400/95 text-slate-950 ring-2 ring-cyan-300/85 shadow-[0_0_16px_rgba(34,211,238,0.85)]'
+                      : 'scale-110 border-amber-300 bg-amber-500/90 text-slate-950 ring-2 ring-amber-300/80 shadow-[0_0_16px_rgba(251,191,36,0.8)]'
+                    : available
+                      ? clickable
+                        ? sk.id === 'stink'
+                          ? 'cursor-pointer border-cyan-400/90 bg-[#122634]/92 text-cyan-100 hover:scale-105 hover:bg-cyan-500/25'
+                          : 'cursor-pointer border-amber-400/90 bg-[#182132]/92 text-white hover:scale-105 hover:bg-amber-500/25'
+                        : 'cursor-default border-slate-600/80 bg-[#121826]/85 text-slate-300 opacity-80'
+                      : 'cursor-not-allowed border-slate-700/70 bg-slate-900/75 text-slate-500 opacity-40 line-through'
+                }`}
+              >
+                <span>{sk.icon}</span>
+              </button>
+            );
+          })}
+        </div>
+      );
+    };
+
+    return (
+      <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 sm:p-4">
+        {/* Top Fleabag vs Mutt Dual HP + Wind + Utility Controls */}
+        <div className="relative flex items-start justify-between gap-2">
+          {/* Left: Cat Skills */}
+          <div className="flex flex-col items-start gap-2">
+            {renderSkillRow('cat')}
+            {ts.charging && ts.turn === 'cat' && (
+              <div className="w-40 rounded-xl border border-rose-400/80 bg-[#121826]/90 p-2 shadow-lg">
+                <div className="mb-1 flex justify-between text-[11px] font-bold text-rose-200 tabular-nums">
+                  <span>🔥 Lực ném</span>
+                  <span>{chargePct}%</span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full bg-gradient-to-r from-amber-400 via-orange-500 to-rose-600 transition-all duration-75"
+                    style={{ width: `${chargePct}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Center: Dual Red HP Bar + Yellow WIND Meter */}
+          <div className="flex flex-1 flex-col items-center gap-1.5">
+            <div className="flex w-full max-w-[520px] items-center gap-2 rounded-2xl border-2 border-amber-400/75 bg-[#121826]/92 px-3 py-2 shadow-2xl">
+              {/* Cat HP */}
+              <div className="flex-1">
+                <div className="mb-1 flex items-center justify-between text-[11px] font-bold text-rose-200 tabular-nums">
+                  <span>🐱 Mèo</span>
+                  <span>
+                    {Math.max(0, Math.round(ts.catHp))}/{ts.maxHp}
+                  </span>
+                </div>
+                <div className="h-3.5 w-full overflow-hidden rounded-full border border-rose-900/80 bg-slate-900">
+                  <div
+                    className="h-full bg-gradient-to-r from-rose-600 to-red-500 transition-all duration-200"
+                    style={{ width: `${catPct}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* Center VS Badge */}
+              <div className="shrink-0 rounded-xl border border-amber-400/70 bg-amber-500/20 px-2.5 py-1 text-xs font-extrabold text-amber-200">
+                🐱 vs 🐕
+              </div>
+
+              {/* Dog HP */}
+              <div className="flex-1">
+                <div className="mb-1 flex items-center justify-between text-[11px] font-bold text-rose-200 tabular-nums">
+                  <span>
+                    {Math.max(0, Math.round(ts.dogHp))}/{ts.maxHp}
+                  </span>
+                  <span>🐕 Chó</span>
+                </div>
+                <div className="h-3.5 w-full overflow-hidden rounded-full border border-rose-900/80 bg-slate-900">
+                  <div
+                    className="ml-auto h-full bg-gradient-to-l from-rose-600 to-red-500 transition-all duration-200"
+                    style={{ width: `${dogPct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Yellow WIND Gauge */}
+            <div className="flex items-center gap-2.5 rounded-full border-2 border-amber-400/85 bg-[#291e09]/92 px-4 py-1 text-xs font-extrabold text-amber-300 shadow-lg">
+              <span className="tracking-wider text-amber-400">WIND</span>
+              <span className="text-[11px] font-bold text-amber-100">{windDirLabel}</span>
+              <div className="h-2.5 w-24 overflow-hidden rounded-full border border-amber-500/60 bg-slate-950/90">
+                <div
+                  className={`h-full bg-gradient-to-r from-yellow-300 to-amber-500 transition-all duration-300 ${
+                    ts.wind < -0.06 ? 'ml-auto' : ''
+                  }`}
+                  style={{ width: `${Math.round(windStrength * 100)}%` }}
+                />
+              </div>
+            </div>
+
+            {hud.toast && (
+              <div className="rounded-lg border border-amber-500/70 bg-[#1a1410]/92 px-3.5 py-1 text-xs font-bold text-amber-200 shadow-lg">
+                {hud.toast}
+              </div>
+            )}
+          </div>
+
+          {/* Right: Utility Controls + Dog Skills */}
+          <div className="flex flex-col items-end gap-2">
+            <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-[#0f172a]/88 p-1.5">
+              <button
+                type="button"
+                onClick={onCycleTime}
+                title="Đổi thời gian (Ban ngày / Hoàng hôn / Ban đêm)"
+                aria-label="Đổi thời gian"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-[#182132] text-slate-200 transition-colors hover:border-amber-400 hover:text-amber-300"
+              >
+                {timeOfDay === 'day' ? (
+                  <Sun className="h-4 w-4" />
+                ) : timeOfDay === 'sunset' ? (
+                  <Sunset className="h-4 w-4" />
+                ) : (
+                  <Moon className="h-4 w-4" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onToggleBgm}
+                title="Bật/Tắt nhạc nền"
+                aria-label="Bật hoặc tắt nhạc nền"
+                className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                  bgmOn
+                    ? 'border-slate-700 bg-[#182132] text-amber-300 hover:border-amber-400'
+                    : 'border-slate-800 bg-[#111724] text-slate-500'
+                }`}
+              >
+                <Music className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onToggleMute}
+                title="Bật/Tắt âm thanh"
+                aria-label="Bật hoặc tắt âm thanh"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-[#182132] text-slate-200 transition-colors hover:border-amber-400"
+              >
+                {muted ? <VolumeX className="h-4 w-4 text-slate-500" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={onPause}
+                title="Tạm dừng (Esc / P)"
+                aria-label="Tạm dừng"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-[#182132] text-slate-200 transition-colors hover:border-amber-400"
+              >
+                <Pause className="h-4 w-4" />
+              </button>
+            </div>
+
+            {renderSkillRow('dog')}
+
+            {ts.charging && ts.turn === 'dog' && (
+              <div className="w-40 rounded-xl border border-rose-400/80 bg-[#121826]/90 p-2 shadow-lg">
+                <div className="mb-1 flex justify-between text-[11px] font-bold text-rose-200 tabular-nums">
+                  <span>🔥 Lực ném</span>
+                  <span>{chargePct}%</span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full bg-gradient-to-r from-amber-400 via-orange-500 to-rose-600 transition-all duration-75"
+                    style={{ width: `${chargePct}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Bottom Turn Banner */}
+        <div className="flex flex-col items-center gap-1">
+          <div
+            className={`rounded-full border px-4 py-1.5 text-xs font-bold shadow-lg ${
+              ts.turn === 'cat'
+                ? 'border-amber-400/80 bg-[#121826]/92 text-amber-200'
+                : 'border-rose-400/80 bg-[#1c1014]/92 text-rose-200'
+            }`}
+          >
+            {ts.statusText ||
+              (ts.turn === 'cat'
+                ? '🐱 Lượt của Mèo — Giữ Chuột trái (hoặc Space) nạp lực rồi thả để ném!'
+                : ts.subMode === 'pvp'
+                  ? '🐕 Lượt của Chó — Giữ Chuột trái (hoặc Space) nạp lực rồi thả để ném!'
+                  : '🤖 Lượt của Chó AI đang canh gió...')}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const weaponMeta = WEAPON_META[hud.gear.weapon];
   const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
   const shieldPct = Math.max(0, Math.min(100, hud.shield));
